@@ -72,6 +72,7 @@ export default async function HomePage({
 
   let jobs: JobListing[] = [];
   let isSignedIn = false;
+  let userRole = 'employer';
 
   try {
     const supabase = await createClient();
@@ -79,6 +80,15 @@ export default async function HomePage({
       data: { user },
     } = await supabase.auth.getUser();
     isSignedIn = Boolean(user);
+
+    if (user) {
+      const { data: userProfile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .maybeSingle();
+      userRole = userProfile?.role || 'candidate';
+    }
 
     let query = supabase
       .from('jobs')
@@ -147,6 +157,9 @@ export default async function HomePage({
             <Link href="#jobs" className="hover:text-white transition hidden sm:inline">
               Browse Jobs
             </Link>
+            <Link href="/resume-builder" className="hover:text-white transition hidden sm:inline">
+              Resume Writer
+            </Link>
             <Link
               href="/post-job"
               className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
@@ -154,7 +167,13 @@ export default async function HomePage({
               Post a Job
             </Link>
             <Link
-              href={isSignedIn ? '/dashboard/employer' : '/login'}
+              href={
+                isSignedIn
+                  ? userRole === 'employer'
+                    ? '/dashboard/employer'
+                    : '/dashboard/candidate'
+                  : '/login'
+              }
               className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white transition"
             >
               {isSignedIn ? 'Dashboard' : 'Sign In'}
