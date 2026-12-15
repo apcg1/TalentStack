@@ -19,6 +19,10 @@ import {
   LogOut,
   MapPin,
   DollarSign,
+  Users,
+  Download,
+  AlertCircle,
+  MessageSquare,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
@@ -49,6 +53,29 @@ export interface DashboardJob {
   created_at: string;
 }
 
+export interface ApplicantAiBrief {
+  strengths?: string;
+  gaps?: string;
+  interview_question?: string;
+}
+
+export interface DashboardApplicant {
+  id: string;
+  job_id: string;
+  job_title: string;
+  candidate_id: string;
+  candidate_name: string;
+  candidate_email: string | null;
+  candidate_headline: string | null;
+  cover_note: string | null;
+  resume_url: string | null;
+  resume_filename: string | null;
+  ai_match_score: number | null;
+  ai_brief: ApplicantAiBrief | null;
+  status: string;
+  created_at: string;
+}
+
 const SUGGESTED_HIGHLIGHTS = [
   '100% Paid Health Insurance',
   '401(k) Company Match',
@@ -62,6 +89,14 @@ const SUGGESTED_HIGHLIGHTS = [
 
 const COMPANY_SIZES = ['1–10', '11–50', '51–200', '201–500', '500+'];
 
+const APPLICATION_STATUSES = [
+  { value: 'submitted', label: 'Submitted' },
+  { value: 'reviewed', label: 'Reviewed' },
+  { value: 'interviewing', label: 'Interviewing' },
+  { value: 'offer', label: 'Offer' },
+  { value: 'rejected', label: 'Not a Fit' },
+];
+
 function slugify(value: string) {
   return value
     .toLowerCase()
@@ -70,32 +105,39 @@ function slugify(value: string) {
     .replace(/^-+|-+$/g, '');
 }
 
+function getScoreBadgeClasses(score: number | null) {
+  if (score === null) return 'bg-slate-800 text-slate-300 border-slate-700';
+  if (score >= 80) return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40';
+  if (score >= 60) return 'bg-amber-500/15 text-amber-300 border-amber-500/40';
+  return 'bg-slate-800 text-slate-300 border-slate-700';
+}
+
 export default function EmployerDashboardClient({
   userId,
   userEmail,
   defaultCompanyName,
   initialCompany,
   initialJobs,
+  initialApplicants,
 }: {
   userId: string;
   userEmail: string;
   defaultCompanyName: string;
   initialCompany: DashboardCompany | null;
   initialJobs: DashboardJob[];
+  initialApplicants: DashboardApplicant[];
 }) {
   const router = useRouter();
   const supabase = createClient();
 
-  const [activeTab, setActiveTab] = useState<'jobs' | 'brand'>(
-    initialCompany ? 'jobs' : 'brand'
+  const [activeTab, setActiveTab] = useState<'applicants' | 'jobs' | 'brand'>(
+    initialApplicants.length > 0 ? 'applicants' : initialCompany ? 'jobs' : 'brand'
   );
 
   // Company Brand State
   const [companyId, setCompanyId] = useState<string | null>(initialCompany?.id ?? null);
   const [name, setName] = useState(initialCompany?.name || defaultCompanyName || '');
-  const [slug, setSlug] = useState(
-    initialCompany?.slug || slugify(defaultCompanyName || '')
-  );
+  const [slug, setSlug] = useState(initialCompany?.slug || slugify(defaultCompanyName || ''));
   const [slugEditedManually, setSlugEditedManually] = useState(Boolean(initialCompany?.slug));
   const [tagline, setTagline] = useState(initialCompany?.tagline || '');
   const [industry, setIndustry] = useState(initialCompany?.industry || '');
@@ -117,8 +159,21 @@ export default function EmployerDashboardClient({
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const [jobsError, setJobsError] = useState('');
 
+  // Applicants State
+  const [applicants, setApplicants] = useState<DashboardApplicant[]>(initialApplicants);
+  const [jobFilter, setJobFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [busyAppId, setBusyAppId] = useState<string | null>(null);
+  const [appError, setAppError] = useState('');
+
   const openCount = jobs.filter((j) => j.status === 'open').length;
-  const closedCount = jobs.filter((j) => j.status !== 'open').length;
+  const topMatchesCount = applicants.filter((a) => (a.ai_match_score ?? 0) >= 80).length;
+
+  const filteredApplicants = applicants.filter((app) => {
+    if (jobFilter !== 'all' && app.job_id !== jobFilter) return false;
+    if (statusFilter !== 'all' && app.status !== statusFilter) return false;
+    return true;
+  });
 
   function handleNameChange(value: string) {
     setName(value);
@@ -197,7 +252,6 @@ export default function EmployerDashboardClient({
       setSlug(cleanSlug);
       setSlugEditedManually(true);
 
-      // Automatically link any previously posted jobs to this company page
       if (savedId) {
         await supabase
           .from('jobs')
@@ -262,11 +316,54 @@ export default function EmployerDashboardClient({
       if (error) throw error;
 
       setJobs((prev) => prev.filter((item) => item.id !== jobId));
+      setApplicants((prev) => prev.filter((app) => app.job_id !== jobId));
       router.refresh();
     } catch (err: unknown) {
       setJobsError(err instanceof Error ? err.message : 'Could not delete job.');
     } finally {
       setBusyJobId(null);
+    }
+  }
+
+  async function handleUpdateApplicantStatus(appId: string, nextStatus: string) {
+    setAppError('');
+    setBusyAppId(appId);
+
+    try {
+      const { error } = await supabase
+        .from('applications')
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq('id', appId);
+
+      if (error) throw error;
+
+      setApplicants((prev) =>
+        prev.map((item) => (item.id === appId ? { ...item, status: nextStatus } : item))
+      );
+      router.refresh();
+    } catch (err: unknown) {
+      setAppError(err instanceof Error ? err.message : 'Failed to update applicant status.');
+    } finally {
+      setBusyAppId(null);
+    }
+  }
+
+  async function handleDownloadApplicantResume(resumePath: string) {
+    setAppError('');
+    try {
+      const { data, error } = await supabase.storage
+        .from('resumes')
+        .createSignedUrl(resumePath, 60);
+
+      if (error || !data?.signedUrl) {
+        throw error || new Error('Could not generate secure download link.');
+      }
+
+      window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+    } catch (err: unknown) {
+      setAppError(
+        err instanceof Error ? err.message : 'Unable to download candidate resume.'
+      );
     }
   }
 
@@ -323,42 +420,54 @@ export default function EmployerDashboardClient({
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
-        {/* Header & KPI Strip */}
+        {/* Header & Tab Switcher */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">
               {name || 'Employer Dashboard'}
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Signed in as {userEmail} — customize your company brand page and manage open roles.
+              Signed in as {userEmail} — review AI-ranked applicants, manage jobs, and update your
+              brand page.
             </p>
           </div>
 
-          {/* Tab Switcher */}
-          <div className="inline-flex rounded-xl bg-slate-900 p-1 border border-slate-800 self-start">
+          <div className="inline-flex flex-wrap rounded-xl bg-slate-900 p-1 border border-slate-800 self-start">
+            <button
+              type="button"
+              onClick={() => setActiveTab('applicants')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                activeTab === 'applicants'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              Applicants ({applicants.length})
+            </button>
             <button
               type="button"
               onClick={() => setActiveTab('jobs')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 activeTab === 'jobs'
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
               <Briefcase className="w-3.5 h-3.5" />
-              Job Listings ({jobs.length})
+              Jobs ({jobs.length})
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('brand')}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 activeTab === 'brand'
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
               <Building2 className="w-3.5 h-3.5" />
-              Company Brand Page
+              Company Page
             </button>
           </div>
         </div>
@@ -367,35 +476,219 @@ export default function EmployerDashboardClient({
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800">
             <div className="text-xs text-slate-400">Active Open Roles</div>
-            <div className="text-2xl font-bold text-emerald-400 mt-1">{openCount}</div>
+            <div className="text-2xl font-bold text-white mt-1">{openCount}</div>
           </div>
           <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800">
-            <div className="text-xs text-slate-400">Paused / Closed</div>
-            <div className="text-2xl font-bold text-white mt-1">{closedCount}</div>
+            <div className="text-xs text-slate-400">Total Applicants</div>
+            <div className="text-2xl font-bold text-white mt-1">{applicants.length}</div>
           </div>
           <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800">
-            <div className="text-xs text-slate-400">Highlights Listed</div>
-            <div className="text-2xl font-bold text-white mt-1">{highlights.length}</div>
+            <div className="text-xs text-slate-400">Top AI Matches (80+)</div>
+            <div className="text-2xl font-bold text-emerald-400 mt-1">{topMatchesCount}</div>
           </div>
           <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800">
-            <div className="text-xs text-slate-400">Brand Page Status</div>
-            <div className="text-sm font-semibold mt-2">
-              {companyId ? (
-                <Link
-                  href={`/companies/${slug}`}
-                  className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
-                >
-                  Live at /companies/{slug}
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Link>
-              ) : (
-                <span className="text-amber-300">Not published yet</span>
-              )}
+            <div className="text-xs text-slate-400">Syndication Feed</div>
+            <div className="text-xs font-semibold mt-2">
+              <a
+                href="/api/feeds/jobs.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-emerald-400 hover:text-emerald-300"
+              >
+                /api/feeds/jobs.xml
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
             </div>
           </div>
         </div>
 
-        {/* TAB 1: MANAGE JOB LISTINGS */}
+        {/* TAB 1: AI-RANKED APPLICANTS */}
+        {activeTab === 'applicants' && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-400">
+                Sorted automatically by <strong className="text-emerald-400">AI Match Score</strong>{' '}
+                (highest first).
+              </p>
+
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={jobFilter}
+                  onChange={(e) => setJobFilter(e.target.value)}
+                  className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="all">All Roles</option>
+                  {jobs.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.title}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="all">All Statuses</option>
+                  {APPLICATION_STATUSES.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {appError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+                {appError}
+              </div>
+            )}
+
+            {filteredApplicants.length === 0 ? (
+              <div className="p-12 rounded-2xl bg-slate-900/50 border border-dashed border-slate-800 text-center">
+                <Users className="w-10 h-10 text-slate-600 mx-auto mb-3" />
+                <h2 className="text-lg font-semibold text-white">No applicants to review yet</h2>
+                <p className="text-sm text-slate-400 mt-1">
+                  When candidates click Quick Apply on your listings, TalentStack AI scores their
+                  fit and displays a 3-bullet hiring brief here.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredApplicants.map((app) => (
+                  <div
+                    key={app.id}
+                    className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4"
+                  >
+                    {/* Candidate Top Row */}
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="font-bold text-lg text-white">{app.candidate_name}</h3>
+                          <span
+                            className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full border ${getScoreBadgeClasses(
+                              app.ai_match_score
+                            )}`}
+                          >
+                            <Sparkles className="w-3 h-3" />
+                            {app.ai_match_score !== null
+                              ? `${app.ai_match_score}% Match`
+                              : 'Pending Score'}
+                          </span>
+                        </div>
+
+                        {app.candidate_headline && (
+                          <p className="text-sm text-slate-300">{app.candidate_headline}</p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 pt-0.5">
+                          <span>
+                            Applied for{' '}
+                            <Link
+                              href={`/jobs/${app.job_id}`}
+                              className="text-emerald-400 hover:underline font-medium"
+                            >
+                              {app.job_title}
+                            </Link>
+                          </span>
+                          {app.candidate_email && (
+                            <a
+                              href={`mailto:${app.candidate_email}`}
+                              className="hover:text-white underline"
+                            >
+                              {app.candidate_email}
+                            </a>
+                          )}
+                          <span>
+                            {new Date(app.created_at).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                            })}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Resume Download + Status Control */}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {app.resume_url && (
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadApplicantResume(app.resume_url!)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-white transition cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5 text-emerald-400" />
+                            Resume
+                          </button>
+                        )}
+
+                        <select
+                          disabled={busyAppId === app.id}
+                          value={app.status}
+                          onChange={(e) => handleUpdateApplicantStatus(app.id, e.target.value)}
+                          className="rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs font-semibold text-white focus:border-emerald-500 focus:outline-none cursor-pointer"
+                        >
+                          {APPLICATION_STATUSES.map((s) => (
+                            <option key={s.value} value={s.value}>
+                              {s.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* 3-Bullet AI Employer Brief */}
+                    {app.ai_brief && (
+                      <div className="grid md:grid-cols-3 gap-3 pt-2">
+                        <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Strengths
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            {app.ai_brief.strengths || 'Strong overall profile alignment.'}
+                          </p>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                            <AlertCircle className="w-3.5 h-3.5" />
+                            Gaps to Verify
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            {app.ai_brief.gaps || 'No major gaps flagged.'}
+                          </p>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1">
+                          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-400">
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            Ask in Interview
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">
+                            {app.ai_brief.interview_question ||
+                              'Ask about their highest-impact recent project.'}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Optional Candidate Cover Note */}
+                    {app.cover_note && (
+                      <div className="p-3.5 rounded-xl bg-slate-950/50 border border-slate-800/80 text-xs text-slate-300">
+                        <span className="text-slate-500 font-semibold">Candidate Note: </span>
+                        {app.cover_note}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 2: MANAGE JOB LISTINGS */}
         {activeTab === 'jobs' && (
           <section className="space-y-4">
             {jobsError && (
@@ -424,6 +717,7 @@ export default function EmployerDashboardClient({
                 {jobs.map((job) => {
                   const isOpen = job.status === 'open';
                   const isBusy = busyJobId === job.id;
+                  const roleAppCount = applicants.filter((a) => a.job_id === job.id).length;
 
                   return (
                     <div
@@ -446,6 +740,9 @@ export default function EmployerDashboardClient({
                             }`}
                           >
                             {isOpen ? 'Open' : 'Paused'}
+                          </span>
+                          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-slate-300">
+                            {roleAppCount} {roleAppCount === 1 ? 'applicant' : 'applicants'}
                           </span>
                         </div>
 
@@ -514,19 +811,18 @@ export default function EmployerDashboardClient({
           </section>
         )}
 
-        {/* TAB 2: COMPANY BRAND PAGE EDITOR */}
+        {/* TAB 3: COMPANY BRAND PAGE EDITOR */}
         {activeTab === 'brand' && (
           <form
             onSubmit={handleSaveCompany}
             className="grid lg:grid-cols-[1fr_360px] gap-8 items-start"
           >
-            {/* Left: Main Details & Full Description */}
             <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-5">
               <div>
                 <h2 className="text-lg font-bold text-white">Company Brand Identity</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  This powers your public storefront at /companies/{slug || 'your-company'} and
-                  links automatically to every role you post.
+                  Powers your public storefront at /companies/{slug || 'your-company'} and links
+                  automatically to every role you post.
                 </p>
               </div>
 
@@ -588,7 +884,7 @@ export default function EmployerDashboardClient({
                     type="text"
                     value={industry}
                     onChange={(e) => setIndustry(e.target.value)}
-                    placeholder="e.g. Logistics, Healthcare, SaaS"
+                    placeholder="e.g. Logistics, Healthcare"
                     className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
@@ -672,24 +968,21 @@ export default function EmployerDashboardClient({
                   rows={8}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Tell candidates about your mission, what your team builds or delivers, your workplace culture, and why top performers love working with you..."
+                  placeholder="Tell candidates about your mission, workplace culture, and why top performers love working with you..."
                   className="w-full rounded-xl bg-slate-950 border border-slate-800 p-4 text-sm text-slate-200 leading-relaxed focus:border-emerald-500 focus:outline-none"
                 />
               </div>
             </div>
 
-            {/* Right: Highlights Builder & Save Box */}
             <div className="space-y-6">
               <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
                 <div>
                   <h2 className="text-base font-bold text-white">Company Highlights &amp; Perks</h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    Add standout benefits, culture wins, or awards shown on your company page and
-                    job listings.
+                    Add standout benefits, culture wins, or awards shown on your company page.
                   </p>
                 </div>
 
-                {/* Add Custom Highlight */}
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -713,7 +1006,6 @@ export default function EmployerDashboardClient({
                   </button>
                 </div>
 
-                {/* Active Highlights */}
                 {highlights.length > 0 && (
                   <div className="space-y-2">
                     {highlights.map((item) => (
@@ -737,7 +1029,6 @@ export default function EmployerDashboardClient({
                   </div>
                 )}
 
-                {/* One-Click Suggestions */}
                 <div className="pt-2 border-t border-slate-800">
                   <p className="text-[11px] text-slate-400 mb-2">Quick-add popular highlights:</p>
                   <div className="flex flex-wrap gap-1.5">
@@ -757,7 +1048,6 @@ export default function EmployerDashboardClient({
                 </div>
               </div>
 
-              {/* Save Action Card */}
               <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
                 {brandError && (
                   <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
