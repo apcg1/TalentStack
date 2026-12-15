@@ -6,7 +6,6 @@ import {
   ArrowRight,
   Building2,
   MapPin,
-  Briefcase,
   DollarSign,
   Clock,
   CheckCircle2,
@@ -14,6 +13,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/server';
+import QuickApplyButton from '@/components/QuickApplyButton';
 
 export const dynamic = 'force-dynamic';
 
@@ -130,6 +130,52 @@ export default async function JobDetailPage({
     notFound();
   }
 
+  // Check current viewer's auth, role, resume readiness, and existing application
+  let isSignedIn = false;
+  let userRole: string | null = null;
+  let hasResume = false;
+  let resumeFilename: string | null = null;
+  let alreadyApplied = false;
+  let existingStatus: string | null = null;
+  let existingScore: number | null = null;
+
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (user) {
+      isSignedIn = true;
+      const [{ data: profile }, { data: candidate }, { data: existingApp }] = await Promise.all([
+        supabase.from('profiles').select('role').eq('id', user.id).maybeSingle(),
+        supabase
+          .from('candidate_profiles')
+          .select('resume_url, resume_filename, resume_text')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabase
+          .from('applications')
+          .select('id, status, ai_match_score')
+          .eq('job_id', job.id)
+          .eq('candidate_id', user.id)
+          .maybeSingle(),
+      ]);
+
+      userRole = profile?.role || 'candidate';
+      hasResume = Boolean(candidate?.resume_url || candidate?.resume_text);
+      resumeFilename = candidate?.resume_filename || (candidate?.resume_text ? 'AI Built Resume' : null);
+
+      if (existingApp) {
+        alreadyApplied = true;
+        existingStatus = existingApp.status;
+        existingScore = existingApp.ai_match_score;
+      }
+    }
+  } catch {
+    // Allow anonymous view cleanly
+  }
+
   const company = job.companies;
   const isRemote = job.work_mode === 'remote';
   const postedDate = new Date(job.created_at).toISOString();
@@ -221,7 +267,7 @@ export default async function JobDetailPage({
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-6 py-12 grid lg:grid-cols-[1fr_320px] gap-10">
+      <main className="max-w-5xl mx-auto px-6 py-12 grid lg:grid-cols-[1fr_340px] gap-10">
         {/* Main Job Details */}
         <article className="space-y-8">
           <div className="space-y-4">
@@ -280,7 +326,6 @@ export default async function JobDetailPage({
             </div>
           </div>
 
-          {/* Required Skills */}
           {job.required_skills && job.required_skills.length > 0 && (
             <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800">
               <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-3">
@@ -299,7 +344,6 @@ export default async function JobDetailPage({
             </div>
           )}
 
-          {/* Description */}
           <div className="space-y-4 text-slate-300 leading-relaxed text-[15px]">
             <h2 className="text-xl font-bold text-white">About This Role</h2>
             {paragraphs.map((paragraph, idx) => (
@@ -310,7 +354,7 @@ export default async function JobDetailPage({
           </div>
         </article>
 
-        {/* Right Sidebar: Apply + Branded Company Preview */}
+        {/* Right Sidebar: Quick Apply + Branded Company Preview */}
         <aside className="space-y-6">
           <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 sticky top-24 space-y-5">
             <div>
@@ -318,7 +362,7 @@ export default async function JobDetailPage({
               <p className="text-xs text-slate-400 mt-1">
                 {job.is_external
                   ? 'This listing is hosted on an external partner board.'
-                  : 'Apply directly to the hiring team on TalentStack.'}
+                  : 'Instant AI skill matching sends your strengths directly to the hiring team.'}
               </p>
             </div>
 
@@ -333,13 +377,16 @@ export default async function JobDetailPage({
                 <ExternalLink className="w-4 h-4" />
               </a>
             ) : (
-              <Link
-                href="/login"
-                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition"
-              >
-                <Briefcase className="w-4 h-4" />
-                Sign In to Quick Apply
-              </Link>
+              <QuickApplyButton
+                jobId={job.id}
+                isSignedIn={isSignedIn}
+                userRole={userRole}
+                hasResume={hasResume}
+                resumeFilename={resumeFilename}
+                initialApplied={alreadyApplied}
+                initialStatus={existingStatus}
+                initialScore={existingScore}
+              />
             )}
 
             <div className="pt-4 border-t border-slate-800 space-y-3">
@@ -363,10 +410,7 @@ export default async function JobDetailPage({
               {company?.highlights && company.highlights.length > 0 && (
                 <ul className="space-y-1.5 pt-1">
                   {company.highlights.slice(0, 3).map((item) => (
-                    <li
-                      key={item}
-                      className="flex items-center gap-2 text-xs text-slate-300"
-                    >
+                    <li key={item} className="flex items-center gap-2 text-xs text-slate-300">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       <span>{item}</span>
                     </li>
