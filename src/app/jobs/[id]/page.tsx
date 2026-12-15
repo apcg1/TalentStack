@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
   ArrowLeft,
+  ArrowRight,
   Building2,
   MapPin,
   Briefcase,
@@ -24,6 +25,7 @@ interface CompanyPreview {
   website_url: string | null;
   industry: string | null;
   company_size: string | null;
+  highlights: string[] | null;
   verified: boolean;
 }
 
@@ -79,12 +81,17 @@ function formatDescriptionHtml(text: string) {
     .join('');
 }
 
+function normalizeUrl(url: string) {
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
 async function getJob(id: string): Promise<JobDetail | null> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from('jobs')
     .select(
-      '*, companies(slug, name, tagline, logo_url, website_url, industry, company_size, verified)'
+      '*, companies(slug, name, tagline, logo_url, website_url, industry, company_size, highlights, verified)'
     )
     .eq('id', id)
     .single();
@@ -130,7 +137,6 @@ export default async function JobDetailPage({
     ? new Date(job.expires_at).toISOString()
     : new Date(new Date(job.created_at).getTime() + 30 * 86_400_000).toISOString();
 
-  // Google for Jobs compliant JobPosting JSON-LD
   const jobPostingJsonLd: Record<string, unknown> = {
     '@context': 'https://schema.org/',
     '@type': 'JobPosting',
@@ -148,7 +154,7 @@ export default async function JobDetailPage({
     hiringOrganization: {
       '@type': 'Organization',
       name: job.company_name,
-      ...(company?.website_url ? { sameAs: company.website_url } : {}),
+      ...(company?.website_url ? { sameAs: normalizeUrl(company.website_url) } : {}),
       ...(company?.logo_url ? { logo: company.logo_url } : {}),
     },
   };
@@ -237,10 +243,21 @@ export default async function JobDetailPage({
             </h1>
 
             <div className="flex flex-wrap items-center gap-5 text-sm text-slate-400">
-              <span className="inline-flex items-center gap-1.5 text-slate-200 font-medium">
-                <Building2 className="w-4 h-4 text-emerald-400" />
-                {job.company_name}
-              </span>
+              {company?.slug ? (
+                <Link
+                  href={`/companies/${company.slug}`}
+                  className="inline-flex items-center gap-1.5 text-slate-200 hover:text-emerald-400 font-medium transition"
+                >
+                  <Building2 className="w-4 h-4 text-emerald-400" />
+                  {job.company_name}
+                </Link>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-slate-200 font-medium">
+                  <Building2 className="w-4 h-4 text-emerald-400" />
+                  {job.company_name}
+                </span>
+              )}
+
               <span className="inline-flex items-center gap-1.5">
                 <MapPin className="w-4 h-4 text-slate-500" />
                 {job.location}
@@ -253,7 +270,8 @@ export default async function JobDetailPage({
               )}
               <span className="inline-flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-slate-500" />
-                Posted {new Date(job.created_at).toLocaleDateString('en-US', {
+                Posted{' '}
+                {new Date(job.created_at).toLocaleDateString('en-US', {
                   month: 'short',
                   day: 'numeric',
                   year: 'numeric',
@@ -292,7 +310,7 @@ export default async function JobDetailPage({
           </div>
         </article>
 
-        {/* Right Sidebar: Apply + Company Card */}
+        {/* Right Sidebar: Apply + Branded Company Preview */}
         <aside className="space-y-6">
           <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 sticky top-24 space-y-5">
             <div>
@@ -325,7 +343,7 @@ export default async function JobDetailPage({
             )}
 
             <div className="pt-4 border-t border-slate-800 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-sm text-white">{job.company_name}</span>
                 {company?.verified && (
                   <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
@@ -335,26 +353,50 @@ export default async function JobDetailPage({
                 )}
               </div>
 
-              {company?.tagline && (
-                <p className="text-xs text-slate-400">{company.tagline}</p>
-              )}
+              {company?.tagline && <p className="text-xs text-slate-400">{company.tagline}</p>}
 
-              <div className="flex flex-wrap gap-3 text-xs text-slate-400">
+              <div className="flex flex-wrap gap-2 text-xs text-slate-400">
                 {company?.industry && <span>{company.industry}</span>}
-                {company?.company_size && <span>• {company.company_size}</span>}
+                {company?.company_size && <span>• {company.company_size} employees</span>}
               </div>
 
-              {company?.website_url && (
-                <a
-                  href={company.website_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300"
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  Company Website
-                </a>
+              {company?.highlights && company.highlights.length > 0 && (
+                <ul className="space-y-1.5 pt-1">
+                  {company.highlights.slice(0, 3).map((item) => (
+                    <li
+                      key={item}
+                      className="flex items-center gap-2 text-xs text-slate-300"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
               )}
+
+              <div className="flex flex-col gap-2 pt-2">
+                {company?.slug && (
+                  <Link
+                    href={`/companies/${company.slug}`}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-white transition"
+                  >
+                    View Company Page
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+
+                {company?.website_url && (
+                  <a
+                    href={normalizeUrl(company.website_url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 pt-1"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    Company Website
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         </aside>
