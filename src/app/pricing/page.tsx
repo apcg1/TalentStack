@@ -11,6 +11,7 @@ export default async function PricingPage({
 }) {
   const params = await searchParams;
   const checkoutSuccess = params.checkout === 'success';
+  const redirectReason = typeof params.reason === 'string' ? params.reason : null;
 
   const hdrs = await headers();
   const host = hdrs.get('host') || 'talentstack.allpowernj.workers.dev';
@@ -18,8 +19,11 @@ export default async function PricingPage({
   const siteOrigin = `${proto}://${host}`;
 
   let isSignedIn = false;
-  let jobCredits = 0;
-  let unlimitedUntil: string | null = null;
+  let activeSlots = 0;
+  let openJobsUsed = 0;
+  let subscriptionTier = 'none';
+  let subscriptionStatus = 'inactive';
+  let currentPeriodEnd: string | null = null;
 
   try {
     const supabase = await createClient();
@@ -29,25 +33,40 @@ export default async function PricingPage({
 
     if (user) {
       isSignedIn = true;
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('job_credits, unlimited_until')
-        .eq('id', user.id)
-        .maybeSingle();
+      const [{ data: profile }, { count }] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('active_job_slots, subscription_tier, subscription_status, current_period_end')
+          .eq('id', user.id)
+          .maybeSingle(),
+        supabase
+          .from('jobs')
+          .select('id', { count: 'exact', head: true })
+          .eq('employer_id', user.id)
+          .eq('is_external', false)
+          .eq('status', 'open'),
+      ]);
 
-      jobCredits = typeof profile?.job_credits === 'number' ? profile.job_credits : 0;
-      unlimitedUntil = profile?.unlimited_until ?? null;
+      activeSlots = profile?.active_job_slots ?? 0;
+      openJobsUsed = count ?? 0;
+      subscriptionTier = profile?.subscription_tier || 'none';
+      subscriptionStatus = profile?.subscription_status || 'inactive';
+      currentPeriodEnd = profile?.current_period_end ?? null;
     }
   } catch {
-    // Allow public view of pricing tiers
+    // Public pricing view allowed
   }
 
   return (
     <PricingCheckoutClient
       isSignedIn={isSignedIn}
-      jobCredits={jobCredits}
-      unlimitedUntil={unlimitedUntil}
+      activeSlots={activeSlots}
+      openJobsUsed={openJobsUsed}
+      subscriptionTier={subscriptionTier}
+      subscriptionStatus={subscriptionStatus}
+      currentPeriodEnd={currentPeriodEnd}
       checkoutSuccess={checkoutSuccess}
+      redirectReason={redirectReason}
       siteOrigin={siteOrigin}
     />
   );

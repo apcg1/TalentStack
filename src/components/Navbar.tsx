@@ -6,12 +6,14 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Briefcase,
   Building2,
+  CreditCard,
   DollarSign,
   FileText,
   LogOut,
   Sparkles,
   User,
   X,
+  Zap,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
@@ -26,16 +28,10 @@ export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
-    const currentAttr = document.documentElement.getAttribute('data-theme');
     const saved = window.localStorage.getItem('ts-theme');
-    const resolved =
-      saved === 'light' || saved === 'dark'
-        ? saved
-        : currentAttr === 'light'
-          ? 'light'
-          : 'dark';
-
+    const resolved = saved === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.setAttribute('data-brand', 'cobalt');
     setTheme(resolved);
   }, []);
 
@@ -45,7 +41,6 @@ export default function Navbar() {
 
     async function loadUserState(userId: string | null) {
       if (!active) return;
-
       if (!userId) {
         setIsSignedIn(false);
         setRole(null);
@@ -54,7 +49,6 @@ export default function Navbar() {
       }
 
       setIsSignedIn(true);
-
       const { data: profile } = await supabase
         .from('profiles')
         .select('role')
@@ -62,7 +56,6 @@ export default function Navbar() {
         .maybeSingle();
 
       if (!active) return;
-
       const resolvedRole = profile?.role === 'employer' ? 'employer' : 'candidate';
       setRole(resolvedRole);
 
@@ -73,10 +66,7 @@ export default function Navbar() {
           .eq('owner_id', userId)
           .limit(1)
           .maybeSingle();
-
-        if (active) {
-          setCompanySlug(company?.slug ?? null);
-        }
+        if (active) setCompanySlug(company?.slug ?? null);
       } else {
         setCompanySlug(null);
       }
@@ -113,19 +103,12 @@ export default function Navbar() {
     router.push('/');
   }
 
-  const dashboardHref =
-    role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate';
-
-  const isJobsActive = pathname === '/' || pathname.startsWith('/jobs');
-  const isResumeActive = pathname.startsWith('/resume-builder');
-  const isPricingActive = pathname.startsWith('/pricing');
-  const isBillingActive = pathname.startsWith('/settings/billing');
-  const isDashboardActive = pathname.startsWith('/dashboard');
+  const dashboardHref = role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate';
 
   return (
     <header
       id="ts-global-navbar"
-      className="no-print border-b border-slate-800/80 bg-slate-950/85 backdrop-blur-md sticky top-0 z-50"
+      className="no-print border-b border-blue-500/25 bg-[#050811]/90 backdrop-blur-xl sticky top-0 z-50 shadow-[0_4px_30px_rgba(37,99,235,0.18)]"
     >
       <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
         <Link
@@ -133,7 +116,8 @@ export default function Navbar() {
           onClick={() => setMobileOpen(false)}
           className="flex items-center gap-2.5 font-extrabold text-xl tracking-tight text-white"
         >
-          <span className="bg-emerald-500 text-slate-950 px-2.5 py-0.5 rounded-lg font-black text-sm shadow-sm">
+          <span className="cobalt-btn px-2.5 py-1 rounded-lg font-black text-xs flex items-center gap-1">
+            <Zap className="w-3.5 h-3.5 text-sky-300" />
             TS
           </span>
           <span>TalentStack</span>
@@ -144,9 +128,9 @@ export default function Navbar() {
           <Link
             href="/#jobs"
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg transition ${
-              isJobsActive
-                ? 'bg-slate-900 text-emerald-400'
-                : 'text-slate-300 hover:text-white hover:bg-slate-900/60'
+              pathname === '/' || pathname.startsWith('/jobs')
+                ? 'bg-blue-600/20 text-sky-300 border border-blue-500/30'
+                : 'text-slate-300 hover:text-white hover:bg-blue-950/50'
             }`}
           >
             <Briefcase className="w-4 h-4" />
@@ -156,9 +140,9 @@ export default function Navbar() {
           <Link
             href="/resume-builder"
             className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg transition ${
-              isResumeActive
-                ? 'bg-slate-900 text-emerald-400'
-                : 'text-slate-300 hover:text-white hover:bg-slate-900/60'
+              pathname.startsWith('/resume-builder')
+                ? 'bg-blue-600/20 text-sky-300 border border-blue-500/30'
+                : 'text-slate-300 hover:text-white hover:bg-blue-950/50'
             }`}
           >
             <FileText className="w-4 h-4" />
@@ -168,9 +152,9 @@ export default function Navbar() {
           <Link
             href="/pricing"
             className={`inline-flex items-center gap-1 px-3 py-2 rounded-lg transition ${
-              isPricingActive
-                ? 'bg-slate-900 text-emerald-400'
-                : 'text-slate-300 hover:text-white hover:bg-slate-900/60'
+              pathname.startsWith('/pricing')
+                ? 'bg-blue-600/20 text-sky-300 border border-blue-500/30'
+                : 'text-slate-300 hover:text-white hover:bg-blue-950/50'
             }`}
           >
             <DollarSign className="w-4 h-4" />
@@ -182,12 +166,12 @@ export default function Navbar() {
               href={`/companies/${companySlug}`}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg transition ${
                 pathname.startsWith('/companies/')
-                  ? 'bg-slate-900 text-emerald-400'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-900/60'
+                  ? 'bg-blue-600/20 text-sky-300 border border-blue-500/30'
+                  : 'text-slate-300 hover:text-white hover:bg-blue-950/50'
               }`}
             >
               <Building2 className="w-4 h-4" />
-              Company
+              Company Hub
             </Link>
           )}
         </nav>
@@ -198,25 +182,15 @@ export default function Navbar() {
             type="button"
             onClick={toggleTheme}
             aria-label="Toggle color theme"
-            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 transition cursor-pointer"
+            className="p-2 rounded-lg bg-slate-900/90 border border-blue-500/25 text-slate-300 hover:text-white transition cursor-pointer"
           >
-            {theme === 'dark' ? (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            )}
+            {theme === 'dark' ? '☀' : '☾'}
           </button>
 
           {role !== 'candidate' && (
             <Link
               href="/post-job"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition"
+              className="cobalt-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold text-xs"
             >
               <Sparkles className="w-3.5 h-3.5" />
               Post a Job
@@ -229,15 +203,12 @@ export default function Navbar() {
                 <Link
                   href="/settings/billing"
                   className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition ${
-                    isBillingActive
-                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                      : 'bg-slate-900 border-slate-800 hover:border-slate-700 text-slate-200'
+                    pathname.startsWith('/settings/billing')
+                      ? 'bg-blue-600/20 border-sky-400/50 text-sky-300'
+                      : 'bg-slate-900/90 border-blue-500/25 hover:border-sky-400/40 text-slate-200'
                   }`}
                 >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3.5 h-3.5">
-                    <rect x="2" y="5" width="20" height="14" rx="2" />
-                    <path d="M2 10h20" />
-                  </svg>
+                  <CreditCard className="w-3.5 h-3.5 text-sky-400" />
                   Billing &amp; Cards
                 </Link>
               )}
@@ -245,20 +216,20 @@ export default function Navbar() {
               <Link
                 href={dashboardHref}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold border transition ${
-                  isDashboardActive
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-slate-900 border-slate-800 hover:border-slate-700 text-white'
+                  pathname.startsWith('/dashboard')
+                    ? 'bg-blue-600/20 border-sky-400/50 text-sky-300'
+                    : 'bg-slate-900/90 border-blue-500/25 hover:border-sky-400/40 text-white'
                 }`}
               >
-                <User className="w-3.5 h-3.5" />
-                {role === 'employer' ? 'Employer Portal' : 'Candidate Portal'}
+                <User className="w-3.5 h-3.5 text-sky-400" />
+                {role === 'employer' ? 'Employer Command' : 'Candidate Portal'}
               </Link>
 
               <button
                 type="button"
                 onClick={handleSignOut}
                 title="Sign Out"
-                className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-white hover:border-slate-700 transition cursor-pointer"
+                className="p-2 rounded-lg bg-slate-900/90 border border-blue-500/25 text-slate-400 hover:text-white transition cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -266,108 +237,49 @@ export default function Navbar() {
           ) : (
             <Link
               href="/login"
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-xs transition"
+              className="px-4 py-2 rounded-lg bg-slate-900 border border-blue-500/30 hover:border-sky-400/50 text-white font-semibold text-xs transition"
             >
               Sign In
             </Link>
           )}
         </div>
 
-        {/* Mobile Controls */}
+        {/* Mobile Toggle */}
         <div className="flex md:hidden items-center gap-2">
           <button
             type="button"
-            onClick={toggleTheme}
-            aria-label="Toggle color theme"
-            className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-300"
+            onClick={() => setMobileOpen((p) => !p)}
+            aria-label="Menu"
+            className="p-2 rounded-lg bg-slate-900 border border-blue-500/30 text-slate-200"
           >
-            {theme === 'dark' ? (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobileOpen((prev) => !prev)}
-            aria-label="Toggle navigation menu"
-            className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-slate-200"
-          >
-            {mobileOpen ? (
-              <X className="w-5 h-5" />
-            ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-5 h-5">
-                <path d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            )}
+            {mobileOpen ? <X className="w-5 h-5" /> : '☰'}
           </button>
         </div>
       </div>
 
-      {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="md:hidden border-t border-slate-800 bg-slate-950 px-6 py-4 space-y-2">
-          <Link
-            href="/#jobs"
-            onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-2 py-2 text-sm text-slate-200"
-          >
-            <Briefcase className="w-4 h-4 text-emerald-400" />
+        <div className="md:hidden border-t border-blue-500/25 bg-[#050811] px-6 py-4 space-y-2.5">
+          <Link href="/#jobs" onClick={() => setMobileOpen(false)} className="block py-2 text-sm text-slate-200">
             Browse Jobs
           </Link>
-          <Link
-            href="/resume-builder"
-            onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-2 py-2 text-sm text-slate-200"
-          >
-            <FileText className="w-4 h-4 text-emerald-400" />
+          <Link href="/resume-builder" onClick={() => setMobileOpen(false)} className="block py-2 text-sm text-slate-200">
             AI Resume Writer
           </Link>
-          <Link
-            href="/pricing"
-            onClick={() => setMobileOpen(false)}
-            className="flex items-center gap-2 py-2 text-sm text-slate-200"
-          >
-            <DollarSign className="w-4 h-4 text-emerald-400" />
-            Employer Pricing
+          <Link href="/pricing" onClick={() => setMobileOpen(false)} className="block py-2 text-sm text-sky-300 font-semibold">
+            Employer Pricing ($99/mo+)
           </Link>
           {isSignedIn && role !== 'candidate' && (
-            <Link
-              href="/settings/billing"
-              onClick={() => setMobileOpen(false)}
-              className="flex items-center gap-2 py-2 text-sm text-slate-200"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4 text-emerald-400">
-                <rect x="2" y="5" width="20" height="14" rx="2" />
-                <path d="M2 10h20" />
-              </svg>
+            <Link href="/settings/billing" onClick={() => setMobileOpen(false)} className="block py-2 text-sm text-slate-200">
               Billing &amp; Saved Cards
             </Link>
           )}
-          {isSignedIn && role === 'employer' && companySlug && (
-            <Link
-              href={`/companies/${companySlug}`}
-              onClick={() => setMobileOpen(false)}
-              className="flex items-center gap-2 py-2 text-sm text-slate-200"
-            >
-              <Building2 className="w-4 h-4 text-emerald-400" />
-              Company Page
-            </Link>
-          )}
-          <div className="pt-2 border-t border-slate-800 flex flex-col gap-2">
+          <div className="pt-2 border-t border-blue-500/20 flex flex-col gap-2">
             {role !== 'candidate' && (
               <Link
                 href="/post-job"
                 onClick={() => setMobileOpen(false)}
-                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-xs"
+                className="cobalt-btn w-full py-2.5 rounded-xl text-center font-semibold text-xs"
               >
-                <Sparkles className="w-3.5 h-3.5" />
                 Post a Job
               </Link>
             )}
@@ -376,17 +288,11 @@ export default function Navbar() {
                 <Link
                   href={dashboardHref}
                   onClick={() => setMobileOpen(false)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white font-semibold text-xs"
+                  className="w-full py-2.5 rounded-xl bg-slate-900 border border-blue-500/30 text-center text-white font-semibold text-xs"
                 >
-                  <User className="w-3.5 h-3.5" />
-                  {role === 'employer' ? 'Employer Portal' : 'Candidate Portal'}
+                  {role === 'employer' ? 'Employer Command Center' : 'Candidate Portal'}
                 </Link>
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-slate-400 text-xs"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
+                <button type="button" onClick={handleSignOut} className="py-2 text-xs text-slate-400">
                   Sign Out
                 </button>
               </>
@@ -394,7 +300,7 @@ export default function Navbar() {
               <Link
                 href="/login"
                 onClick={() => setMobileOpen(false)}
-                className="w-full inline-flex items-center justify-center py-2.5 rounded-xl bg-slate-800 text-white font-semibold text-xs"
+                className="w-full py-2.5 rounded-xl bg-slate-900 border border-blue-500/30 text-center text-white font-semibold text-xs"
               >
                 Sign In
               </Link>

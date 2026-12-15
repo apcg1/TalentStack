@@ -1,13 +1,65 @@
 import { createClient } from '@supabase/supabase-js';
+import { getRuntimeEnv } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
 
-function cdata(value: string | null | undefined) {
+interface XmlJobRow {
+  id: string;
+  title: string;
+  company_name: string;
+  location: string;
+  salary_range: string | null;
+  work_mode: string | null;
+  employment_type: string | null;
+  description: string | null;
+  required_skills: string[] | null;
+  is_featured: boolean | null;
+  created_at: string;
+  expires_at: string | null;
+}
+
+function cdata(value: string | null | undefined): string {
   const safe = (value || '').replace(/\]\]>/g, ']]]]><![CDATA[>');
   return `<![CDATA[${safe}]]>`;
 }
 
-const JOB_TYPE_XML: Record<string, string> = {
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function formatHtmlDescription(description: string, skills: string[] | null): string {
+  const paragraphs = description
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br />')}</p>`)
+    .join('');
+
+  const skillsBlock =
+    Array.isArray(skills) && skills.length > 0
+      ? `<p><strong>Required Skills:</strong></p><ul>${skills
+          .map((s) => `<li>${escapeHtml(s)}</li>`)
+          .join('')}</ul>`
+      : '';
+
+  return `${paragraphs}${skillsBlock}`;
+}
+
+function parseCityState(rawLocation: string): { city: string; state: string } {
+  const cleaned = rawLocation.replace(/\(.*?\)/g, '').trim();
+  if (/^remote$/i.test(cleaned)) return { city: '', state: '' };
+  const parts = cleaned.split(',').map((p) => p.trim());
+  return { city: parts[0] || '', state: parts[1] || '' };
+}
+
+function formatJoobleDate(iso: string): string {
+  const d = new Date(iso);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}.${mm}.${d.getUTCFullYear()}`;
+}
+
+const JOB_TYPE_STANDARD: Record<string, string> = {
   FULL_TIME: 'Full-time',
   PART_TIME: 'Part-time',
   CONTRACTOR: 'Contract',
@@ -15,51 +67,108 @@ const JOB_TYPE_XML: Record<string, string> = {
   INTERN: 'Internship',
 };
 
+const JOB_TYPE_JOOBLE: Record<string, string> = {
+  FULL_TIME: 'full-time',
+  PART_TIME: 'part-time',
+  CONTRACTOR: 'contract',
+  TEMPORARY: 'temporary',
+  INTERN: 'internship',
+};
+
 export async function GET(req: Request) {
   try {
-    const origin = new URL(req.url).origin;
+    const reqUrl = new URL(req.url);
+    const origin = reqUrl.origin;
+    const partner = (reqUrl.searchParams.get('partner') || '').trim().toLowerCase();
+    const env = await getRuntimeEnv(origin);
 
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!
-    );
+    const supabase = createClient(env.supabaseUrl, env.supabasePublishableKey);
+    const nowIso = new Date().toISOString();
 
-    const { data: jobs, error } = await supabase
+    const { data, error } = await supabase
       .from('jobs')
       .select(
-        'id, title, company_name, location, salary_range, work_mode, employment_type, description, required_skills, created_at, expires_at'
+        'id, title, company_name, location, salary_range, work_mode, employment_type, description, required_skills, is_featured, created_at, expires_at'
       )
       .eq('status', 'open')
       .eq('is_external', false)
+      .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
+      .order('is_featured', { ascending: false })
       .order('created_at', { ascending: false })
-      .limit(500);
+      .limit(1000);
 
     if (error) throw error;
+    const jobs = (data || []) as XmlJobRow[];
 
-    const items = (jobs || [])
-      .map((job) => {
-        const jobUrl = `${origin}/jobs/${job.id}`;
-        const pubDate = new Date(job.created_at).toUTCString();
-        const skillsLine =
-          Array.isArray(job.required_skills) && job.required_skills.length > 0
-            ? `\n\nKey Skills: ${job.required_skills.join(', ')}`
+    if (partner === 'jooble') {
+      const fortyFiveDaysAgo = Date.now() - 45 * 86_400_000;
+      const joobleItems = jobs
+        .filter((j) => new Date(j.created_at).getTime() >= fortyFiveDaysAgo)
+        .map((job) => {
+          const jobUrl = `${origin}/jobs/${job.id}?source=jooble`;
+          const htmlDesc = formatHtmlDescription(job.description || '', job.required_skills);
+          const pubDate = formatJoobleDate(job.created_at);
+          const jobType = JOB_TYPE_JOOBLE[job.employment_type || 'FULL_TIME'] || 'full-time';
+          const salaryNode = job.salary_range
+            ? `\n    <salary>${cdata(job.salary_range)}</salary>`
             : '';
-        const fullDesc = `${job.description || ''}${skillsLine}`;
-        const jobType = JOB_TYPE_XML[job.employment_type || 'FULL_TIME'] || 'Full-time';
-        const remoteTag = job.work_mode === 'remote' ? 'Yes' : 'No';
+
+          return `  <job id="${escapeHtml(job.id)}">
+    <link>${cdata(jobUrl)}</link>
+    <name>${cdata(job.title)}</name>
+    <region>${cdata(job.location || 'United States')}</region>${salaryNode}
+    <description>${cdata(htmlDesc)}</description>
+    <company>${cdata(job.company_name)}</company>
+    <pubdate>${cdata(pubDate)}</pubdate>
+    <updated>${cdata(pubDate)}</updated>
+    <jobtype>${cdata(jobType)}</jobtype>
+  </job>`;
+        })
+        .join('\n');
+
+      return new Response(`<?xml version="1.0" encoding="utf-8"?>\n<jobs>\n${joobleItems}\n</jobs>`, {
+        status: 200,
+        headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+      });
+    }
+
+    const sourceAttr = partner ? (partner === 'indeed' ? 'Indeed' : partner) : '';
+    const items = jobs
+      .map((job) => {
+        const jobUrl = `${origin}/jobs/${job.id}${sourceAttr ? `?source=${encodeURIComponent(sourceAttr)}` : ''}`;
+        const pubDate = new Date(job.created_at).toUTCString();
+        const expDate = job.expires_at
+          ? new Date(job.expires_at).toUTCString()
+          : new Date(new Date(job.created_at).getTime() + 30 * 86_400_000).toUTCString();
+        const { city, state } = parseCityState(job.location || '');
+        const jobType = JOB_TYPE_STANDARD[job.employment_type || 'FULL_TIME'] || 'Full-time';
+        const remoteType =
+          job.work_mode === 'remote'
+            ? 'Fully remote'
+            : job.work_mode === 'hybrid'
+              ? 'Hybrid remote'
+              : '';
+        const htmlDesc = formatHtmlDescription(job.description || '', job.required_skills);
+        const salaryNode = job.salary_range
+          ? `<salary>${cdata(job.salary_range)}</salary>`
+          : '<salary />';
 
         return `  <job>
     <title>${cdata(job.title)}</title>
     <date>${cdata(pubDate)}</date>
+    <expdate>${cdata(expDate)}</expdate>
     <referencenumber>${cdata(job.id)}</referencenumber>
     <url>${cdata(jobUrl)}</url>
     <company>${cdata(job.company_name)}</company>
-    <location>${cdata(job.location)}</location>
+    <sourcename>${cdata(job.company_name)}</sourcename>
+    <city>${cdata(city)}</city>
+    <state>${cdata(state)}</state>
     <country>${cdata('US')}</country>
-    <remote>${cdata(remoteTag)}</remote>
+    <location>${cdata(job.location)}</location>
+    <remotetype>${cdata(remoteType)}</remotetype>
     <jobtype>${cdata(jobType)}</jobtype>
-    <salary>${cdata(job.salary_range || '')}</salary>
-    <description>${cdata(fullDesc)}</description>
+    ${salaryNode}
+    <description>${cdata(htmlDesc)}</description>
   </job>`;
       })
       .join('\n');
@@ -74,19 +183,12 @@ ${items}
 
     return new Response(xml, {
       status: 200,
-      headers: {
-        'Content-Type': 'application/xml; charset=utf-8',
-        'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800',
-      },
+      headers: { 'Content-Type': 'application/xml; charset=utf-8' },
     });
-  } catch (err: unknown) {
-    console.error('XML feed error:', err);
-    return new Response(
-      '<?xml version="1.0" encoding="utf-8"?><error>Failed to build XML feed</error>',
-      {
-        status: 500,
-        headers: { 'Content-Type': 'application/xml; charset=utf-8' },
-      }
-    );
+  } catch {
+    return new Response('<?xml version="1.0" encoding="utf-8"?><error>Feed unavailable</error>', {
+      status: 500,
+      headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+    });
   }
 }

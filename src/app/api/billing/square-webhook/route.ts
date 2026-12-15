@@ -1,141 +1,100 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { createClient } from '@supabase/supabase-js';
+import { getRuntimeEnv } from '@/lib/env';
+import { SUBSCRIPTION_PLANS, type SubscriptionPlanKey } from '@/lib/billing/plans';
 
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_NOTIFICATION_URL =
-  'https://talentstack.allpowernj.workers.dev/api/billing/square-webhook';
-
-interface SquareWebhookPayload {
-  type?: string;
-  event_id?: string;
-  data?: {
-    object?: {
-      payment?: {
-        id?: string;
-        order_id?: string;
-        status?: string;
-      };
-    };
-  };
-}
-
-interface StoredSquareOrder {
-  id: string;
-  employer_id: string;
-  plan_key: 'single_post' | 'five_pack' | 'unlimited_monthly';
-  credits_granted: number;
-  target_job_id: string | null;
-  status: string;
-}
-
-function readEnv(envObj: Record<string, unknown>, key: string): string | undefined {
-  const val = envObj[key] ?? process.env[key];
-  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
-}
-
-function verifySquareSignature(
+async function verifySquareSignature(
   rawBody: string,
   signatureHeader: string,
   signatureKey: string,
   notificationUrl: string
-): boolean {
-  const expectedBase64 = createHmac('sha256', signatureKey)
-    .update(notificationUrl + rawBody, 'utf8')
-    .digest('base64');
-
+): Promise<boolean> {
   const encoder = new TextEncoder();
-  const expectedBytes = encoder.encode(expectedBase64);
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(signatureKey),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const macBuffer = await crypto.subtle.sign(
+    'HMAC',
+    cryptoKey,
+    encoder.encode(notificationUrl + rawBody)
+  );
+  const macBytes = new Uint8Array(macBuffer);
+  let binary = '';
+  for (let i = 0; i < macBytes.length; i++) binary += String.fromCharCode(macBytes[i]);
+
+  const expectedBytes = encoder.encode(btoa(binary));
   const receivedBytes = encoder.encode(signatureHeader.trim());
+  if (expectedBytes.length !== receivedBytes.length) return false;
 
-  if (expectedBytes.byteLength !== receivedBytes.byteLength) {
-    return false;
-  }
-
-  return timingSafeEqual(expectedBytes, receivedBytes);
+  let diff = 0;
+  for (let i = 0; i < expectedBytes.length; i++) diff |= expectedBytes[i] ^ receivedBytes[i];
+  return diff === 0;
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  const env = await getRuntimeEnv(new URL(req.url).origin);
   return NextResponse.json({
     ok: true,
-    endpoint: 'square-webhook',
-    ready: true,
+    endpoint: 'square-webhook-v2',
+    checks: {
+      hasSignatureKey: Boolean(env.squareWebhookSignatureKey),
+      hasSupabaseUrl: Boolean(env.supabaseUrl),
+      hasSupabaseServiceKey: Boolean(env.supabaseServiceRoleKey),
+    },
   });
 }
 
 export async function POST(req: Request) {
   try {
     const rawBody = await req.text();
-    const signatureHeader = (req.headers.get('x-square-hmacsha256-signature') || '').trim();
+    const sig = (req.headers.get('x-square-hmacsha256-signature') || '').trim();
+    const env = await getRuntimeEnv(new URL(req.url).origin);
 
-    let cfEnv: Record<string, unknown> = {};
-    try {
-      const ctx = await getCloudflareContext({ async: true });
-      cfEnv = (ctx.env || {}) as unknown as Record<string, unknown>;
-    } catch {
-      cfEnv = {};
+    if (!env.squareWebhookSignatureKey || !sig) {
+      return NextResponse.json({ error: 'Missing webhook signature' }, { status: 401 });
     }
 
-    const signatureKey = readEnv(cfEnv, 'SQUARE_WEBHOOK_SIGNATURE_KEY');
-    const notificationUrl =
-      readEnv(cfEnv, 'SQUARE_WEBHOOK_NOTIFICATION_URL') || DEFAULT_NOTIFICATION_URL;
-    const supabaseUrl = readEnv(cfEnv, 'NEXT_PUBLIC_SUPABASE_URL');
-    const serviceRoleKey = readEnv(cfEnv, 'SUPABASE_SERVICE_ROLE_KEY');
-
-    if (!signatureKey || !signatureHeader) {
-      return NextResponse.json(
-        { error: 'Missing Square webhook signature or SQUARE_WEBHOOK_SIGNATURE_KEY.' },
-        { status: 401 }
-      );
-    }
-
-    const isValid = verifySquareSignature(
+    const valid = await verifySquareSignature(
       rawBody,
-      signatureHeader,
-      signatureKey,
-      notificationUrl
+      sig,
+      env.squareWebhookSignatureKey,
+      env.squareWebhookNotificationUrl
     );
-
-    if (!isValid) {
-      return NextResponse.json({ error: 'Invalid Square signature.' }, { status: 403 });
+    if (!valid) {
+      return NextResponse.json({ error: 'Invalid Square signature' }, { status: 403 });
     }
 
-    const event = JSON.parse(rawBody) as SquareWebhookPayload;
+    const event = JSON.parse(rawBody) as {
+      type?: string;
+      data?: { object?: { payment?: { id?: string; order_id?: string; status?: string } } };
+    };
     if (event.type !== 'payment.updated') {
-      return NextResponse.json({ received: true, ignored: event.type || 'unknown' });
+      return NextResponse.json({ received: true, ignored: event.type });
     }
 
     const payment = event.data?.object?.payment;
     if (!payment || payment.status !== 'COMPLETED' || !payment.order_id) {
-      return NextResponse.json({ received: true, paymentStatus: payment?.status || 'none' });
+      return NextResponse.json({ received: true, status: payment?.status || 'none' });
     }
 
-    if (!supabaseUrl || !serviceRoleKey) {
-      return NextResponse.json(
-        { error: 'Missing Supabase service credentials.' },
-        { status: 500 }
-      );
-    }
-
-    const supabase = createClient(supabaseUrl, serviceRoleKey, {
+    const supabase = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
       auth: { persistSession: false },
     });
 
-    const { data: orderRow, error: orderErr } = await supabase
+    const { data: orderRow } = await supabase
       .from('square_orders')
-      .select('id, employer_id, plan_key, credits_granted, target_job_id, status')
+      .select('id, employer_id, plan_key, status')
       .eq('square_order_id', payment.order_id)
       .maybeSingle();
 
-    if (orderErr || !orderRow) {
-      return NextResponse.json({ received: true, matchedOrder: false });
-    }
-
-    const order = orderRow as StoredSquareOrder;
-
-    if (order.status === 'completed') {
+    if (!orderRow) return NextResponse.json({ received: true, matchedOrder: false });
+    if (orderRow.status === 'completed') {
       return NextResponse.json({ received: true, alreadyFulfilled: true });
     }
 
@@ -146,62 +105,45 @@ export async function POST(req: Request) {
         square_payment_id: payment.id || null,
         completed_at: new Date().toISOString(),
       })
-      .eq('id', order.id)
+      .eq('id', orderRow.id)
       .eq('status', 'pending')
       .select('id')
       .maybeSingle();
 
-    if (!claimed) {
-      return NextResponse.json({ received: true, alreadyFulfilled: true });
-    }
+    if (!claimed) return NextResponse.json({ received: true, alreadyFulfilled: true });
 
-    const { data: profile } = await supabase
+    const planKey = (
+      orderRow.plan_key in SUBSCRIPTION_PLANS ? orderRow.plan_key : 'single_post'
+    ) as SubscriptionPlanKey;
+    const plan = SUBSCRIPTION_PLANS[planKey];
+    const nextPeriodEnd = new Date(Date.now() + plan.cycleDays * 86_400_000).toISOString();
+
+    await supabase
       .from('profiles')
-      .select('job_credits, unlimited_until')
-      .eq('id', order.employer_id)
-      .maybeSingle();
+      .update({
+        role: 'employer',
+        subscription_tier: plan.key,
+        subscription_status: 'active',
+        active_job_slots: plan.activeSlots,
+        current_period_end: nextPeriodEnd,
+        grace_period_until: null,
+        monthly_hunt_quota: plan.monthlyHuntQuota,
+        hunts_used_this_period: 0,
+        auto_renew: true,
+      })
+      .eq('id', orderRow.employer_id);
 
-    const currentCredits = typeof profile?.job_credits === 'number' ? profile.job_credits : 0;
-
-    if (order.plan_key === 'unlimited_monthly') {
-      const baseDate =
-        profile?.unlimited_until && new Date(profile.unlimited_until).getTime() > Date.now()
-          ? new Date(profile.unlimited_until)
-          : new Date();
-      const nextExpiry = new Date(baseDate.getTime() + 30 * 86_400_000).toISOString();
-
-      await supabase
-        .from('profiles')
-        .update({ unlimited_until: nextExpiry, role: 'employer' })
-        .eq('id', order.employer_id);
-
+    if (plan.includesVerifiedBadge) {
       await supabase
         .from('companies')
         .update({ verified: true })
-        .eq('owner_id', order.employer_id);
-    } else {
-      await supabase
-        .from('profiles')
-        .update({
-          job_credits: currentCredits + order.credits_granted,
-          role: 'employer',
-        })
-        .eq('id', order.employer_id);
+        .eq('owner_id', orderRow.employer_id);
     }
 
-    if (order.target_job_id) {
-      await supabase
-        .from('jobs')
-        .update({ is_featured: true, status: 'open' })
-        .eq('id', order.target_job_id)
-        .eq('employer_id', order.employer_id);
-    }
-
-    return NextResponse.json({ received: true, fulfilled: order.plan_key });
+    return NextResponse.json({ received: true, fulfilled: plan.key });
   } catch (err: unknown) {
-    console.error('Square webhook error:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Webhook processing failed.' },
+      { error: err instanceof Error ? err.message : 'Webhook failed' },
       { status: 500 }
     );
   }

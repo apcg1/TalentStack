@@ -1,27 +1,28 @@
 import type { MetadataRoute } from 'next';
+import { headers } from 'next/headers';
 import { createClient } from '@supabase/supabase-js';
+import { getRuntimeEnv } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = 'https://talentstack.allpowernj.workers.dev';
+  const hdrs = await headers();
+  const host = hdrs.get('host') || 'talentstack.allpowernj.workers.dev';
+  const proto = host.includes('localhost') ? 'http' : 'https';
+  const env = await getRuntimeEnv(`${proto}://${host}`);
+  const baseUrl = env.siteUrl;
 
   const entries: MetadataRoute.Sitemap = [
     { url: `${baseUrl}/`, changeFrequency: 'hourly', priority: 1.0 },
-    { url: `${baseUrl}/pricing`, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/resume-builder`, changeFrequency: 'weekly', priority: 0.8 },
+    { url: `${baseUrl}/pricing`, changeFrequency: 'weekly', priority: 0.9 },
+    { url: `${baseUrl}/resume-builder`, changeFrequency: 'weekly', priority: 0.85 },
     { url: `${baseUrl}/post-job`, changeFrequency: 'weekly', priority: 0.8 },
   ];
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-
-  if (!supabaseUrl || !supabaseKey) {
-    return entries;
-  }
+  if (!env.supabaseUrl || !env.supabasePublishableKey) return entries;
 
   try {
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const supabase = createClient(env.supabaseUrl, env.supabasePublishableKey);
     const [{ data: jobs }, { data: companies }] = await Promise.all([
       supabase
         .from('jobs')
@@ -47,11 +48,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         url: `${baseUrl}/companies/${company.slug}`,
         lastModified: company.updated_at ? new Date(company.updated_at) : new Date(),
         changeFrequency: 'weekly',
-        priority: 0.7,
+        priority: 0.8,
       });
     }
   } catch {
-    // Return base entries if database lookup fails
+    // return core routes if DB unreachable
   }
 
   return entries;
