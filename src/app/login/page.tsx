@@ -51,7 +51,7 @@ export default function LoginPage() {
             company_name: role === 'employer' ? companyName : null,
           });
           router.refresh();
-          router.push(role === 'employer' ? '/dashboard/employer' : '/');
+          router.push(role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate');
         } else {
           setMessage('Account created! Check your email to confirm your address, then sign in.');
         }
@@ -70,7 +70,7 @@ export default function LoginPage() {
           .single();
 
         router.refresh();
-        router.push(profile?.role === 'employer' ? '/dashboard/employer' : '/');
+        router.push(profile?.role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate');
       }
     } catch (err: any) {
       setError(err.message || 'Authentication failed.');
