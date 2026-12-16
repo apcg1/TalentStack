@@ -30,7 +30,7 @@ export async function sendTransactionalEmail(
       headers: {
         Authorization: `Bearer ${env.resendApiKey}`,
         'Content-Type': 'application/json',
-        'User-Agent': 'TalentStack-Worker/2.1',
+        'User-Agent': 'TalentStack-Worker/2.0',
       },
       body: JSON.stringify({
         from: env.resendFromEmail,
@@ -54,17 +54,17 @@ export async function sendTransactionalEmail(
 function wrapCobaltEmail(title: string, badge: string, bodyHtml: string, footerNote = ''): string {
   return `<!DOCTYPE html>
 <html>
-<body style="margin:0;padding:24px;background-color:#060b19;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f8fafc;">
-  <div style="max-width:600px;margin:0 auto;background:#0c142c;border:1px solid rgba(96,165,250,0.35);border-radius:16px;overflow:hidden;">
-    <div style="padding:22px 26px;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 100%);">
-      <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#e0f2fe;">${badge}</div>
+<body style="margin:0;padding:24px;background-color:#050811;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f8fafc;">
+  <div style="max-width:600px;margin:0 auto;background:#0a1022;border:1px solid rgba(56,189,248,0.32);border-radius:16px;overflow:hidden;">
+    <div style="padding:22px 26px;background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 60%,#0284c7 100%);">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#bae6fd;">${badge}</div>
       <h1 style="margin:6px 0 0;font-size:20px;color:#ffffff;">${title}</h1>
     </div>
-    <div style="padding:26px;font-size:14px;line-height:1.6;color:#f1f5f9;">
+    <div style="padding:26px;font-size:14px;line-height:1.6;color:#e2e8f0;">
       ${bodyHtml}
     </div>
-    <div style="padding:16px 26px;border-top:1px solid rgba(96,165,250,0.2);font-size:11px;color:#cbd5e1;">
-      TalentStack Hiring Network ${footerNote ? `<br/>${footerNote}` : ''}
+    <div style="padding:16px 26px;border-top:1px solid rgba(59,130,246,0.2);font-size:11px;color:#94a3b8;">
+      Powered by TalentStack AI Hiring Engine ${footerNote ? `<br/>${footerNote}` : ''}
     </div>
   </div>
 </body>
@@ -85,16 +85,16 @@ export function buildApplicantDossierEmail(params: {
 }): string {
   const sourceBadge =
     params.sourceChannel === 'autonomous_hunt'
-      ? 'Priority Shortlist Match • Qualified'
-      : 'New Shortlist Candidate';
+      ? 'Autonomous AI Hunt • Passed Thresholds'
+      : 'New Candidate Application';
 
   const scorePills = [
-    `<span style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;border-radius:999px;background:#1e3a8a;color:#e0f2fe;font-weight:700;font-size:12px;">Fit: ${params.matchScore}%</span>`,
+    `<span style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;border-radius:999px;background:#1e3a8a;color:#93c5fd;font-weight:700;font-size:12px;">Resume Fit: ${params.matchScore}%</span>`,
     params.knowledgeScore !== null
-      ? `<span style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;border-radius:999px;background:#1e3a8a;color:#e0f2fe;font-weight:700;font-size:12px;">Readiness: ${params.knowledgeScore}%</span>`
+      ? `<span style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;border-radius:999px;background:#1e3a8a;color:#7dd3fc;font-weight:700;font-size:12px;">Role Knowledge: ${params.knowledgeScore}%</span>`
       : '',
     params.logicScore !== null
-      ? `<span style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;border-radius:999px;background:#1e3a8a;color:#e0f2fe;font-weight:700;font-size:12px;">Analytical: ${params.logicScore}%</span>`
+      ? `<span style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;border-radius:999px;background:#1e3a8a;color:#38bdf8;font-weight:700;font-size:12px;">Applied Logic: ${params.logicScore}%</span>`
       : '',
   ].join('');
 
@@ -107,16 +107,17 @@ export function buildApplicantDossierEmail(params: {
     sourceBadge,
     `
       <div style="margin-bottom:16px;">${scorePills}</div>
-      <p style="margin:0 0 10px;font-size:12px;color:#cbd5e1;">
-        Contact: <a href="mailto:${params.candidateEmail}" style="color:#7dd3fc;">${params.candidateEmail}</a>
+      <p style="margin:0 0 10px;font-size:12px;color:#94a3b8;">
+        Assessment Integrity: <strong style="color:#f8fafc;">${params.integrityFlag}</strong> &bull;
+        Email: <a href="mailto:${params.candidateEmail}" style="color:#38bdf8;">${params.candidateEmail}</a>
       </p>
-      <div style="padding:14px 18px;border-radius:12px;background:#060b19;border:1px solid rgba(96,165,250,0.28);margin:16px 0;">
-        <div style="font-size:12px;font-weight:700;color:#7dd3fc;margin-bottom:8px;">Candidate Summary</div>
-        <ul style="margin:0;padding-left:18px;color:#e2e8f0;">${bulletsHtml}</ul>
+      <div style="padding:14px 18px;border-radius:12px;background:#050811;border:1px solid rgba(59,130,246,0.25);margin:16px 0;">
+        <div style="font-size:12px;font-weight:700;color:#7dd3fc;margin-bottom:8px;">AI Executive Screening Brief</div>
+        <ul style="margin:0;padding-left:18px;color:#cbd5e1;">${bulletsHtml}</ul>
       </div>
       <div style="margin-top:22px;">
         <a href="${params.dashboardUrl}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">
-          Review Candidate in Workspace &rarr;
+          Review Candidate &amp; Open AI Interview Toolkit &rarr;
         </a>
       </div>
     `
@@ -132,26 +133,31 @@ export function buildEnterpriseOwnerAlertEmail(params: {
   notes: string;
 }): string {
   return wrapCobaltEmail(
-    `Enterprise Plan Request: ${params.companyName}`,
-    'Priority Inquiry',
+    `Custom Enterprise Lead: ${params.companyName}`,
+    'High-Priority Revenue Alert',
     `
-      <p><strong>${params.contactName}</strong> requested a custom Enterprise plan on TalentStack.</p>
+      <p><strong>${params.contactName}</strong> requested a Custom Enterprise Hiring Quote on TalentStack.</p>
       <table style="width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;">
-        <tr><td style="padding:6px 0;color:#cbd5e1;">Company:</td><td style="padding:6px 0;color:#fff;font-weight:700;">${params.companyName}</td></tr>
-        <tr><td style="padding:6px 0;color:#cbd5e1;">Contact:</td><td style="padding:6px 0;color:#fff;">${params.contactName}</td></tr>
-        <tr><td style="padding:6px 0;color:#cbd5e1;">Work Email:</td><td style="padding:6px 0;"><a href="mailto:${params.workEmail}" style="color:#7dd3fc;">${params.workEmail}</a></td></tr>
-        <tr><td style="padding:6px 0;color:#cbd5e1;">Phone:</td><td style="padding:6px 0;"><a href="tel:${params.phone}" style="color:#7dd3fc;">${params.phone || 'Not provided'}</a></td></tr>
-        <tr><td style="padding:6px 0;color:#cbd5e1;">Open Roles:</td><td style="padding:6px 0;color:#7dd3fc;font-weight:700;">${params.targetSlots}</td></tr>
+        <tr><td style="padding:6px 0;color:#94a3b8;">Company:</td><td style="padding:6px 0;color:#fff;font-weight:700;">${params.companyName}</td></tr>
+        <tr><td style="padding:6px 0;color:#94a3b8;">Decision Maker:</td><td style="padding:6px 0;color:#fff;">${params.contactName}</td></tr>
+        <tr><td style="padding:6px 0;color:#94a3b8;">Work Email:</td><td style="padding:6px 0;"><a href="mailto:${params.workEmail}" style="color:#38bdf8;">${params.workEmail}</a></td></tr>
+        <tr><td style="padding:6px 0;color:#94a3b8;">Phone:</td><td style="padding:6px 0;"><a href="tel:${params.phone}" style="color:#38bdf8;">${params.phone || 'Not provided'}</a></td></tr>
+        <tr><td style="padding:6px 0;color:#94a3b8;">Target Active Slots:</td><td style="padding:6px 0;color:#7dd3fc;font-weight:700;">${params.targetSlots}</td></tr>
       </table>
       ${
         params.notes
-          ? `<div style="padding:12px 16px;background:#060b19;border-radius:10px;border:1px solid rgba(96,165,250,0.25);"><strong>Notes:</strong><br/>${params.notes}</div>`
+          ? `<div style="padding:12px 16px;background:#050811;border-radius:10px;border:1px solid rgba(59,130,246,0.25);"><strong>Hiring Notes:</strong><br/>${params.notes}</div>`
           : ''
       }
       <div style="margin-top:20px;">
-        <a href="mailto:${params.workEmail}?subject=TalentStack%20Enterprise%20Plan%20—%20${encodeURIComponent(params.companyName)}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">
+        <a href="mailto:${params.workEmail}?subject=TalentStack%20Enterprise%20Custom%20Plan%20—%20${encodeURIComponent(params.companyName)}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;margin-right:10px;">
           Reply to ${params.contactName}
         </a>
+        ${
+          params.phone
+            ? `<a href="tel:${params.phone}" style="display:inline-block;padding:11px 18px;border-radius:10px;background:#0f172a;border:1px solid #38bdf8;color:#7dd3fc;text-decoration:none;font-weight:700;font-size:13px;">Call Now</a>`
+            : ''
+        }
       </div>
     `
   );
@@ -169,22 +175,25 @@ export function buildHuntInviteEmail(params: {
   mailingAddress: string;
 }): string {
   return wrapCobaltEmail(
-    `Shortlist Invitation: ${params.jobTitle} at ${params.companyName}`,
-    'Direct Hiring Invitation',
+    `Fast-Track Invitation: ${params.jobTitle} at ${params.companyName}`,
+    'TalentStack AI Fast-Track Match',
     `
       <p style="white-space:pre-line;">${params.personalizedMessage}</p>
-      <div style="padding:14px 18px;border-radius:12px;background:#060b19;border:1px solid rgba(96,165,250,0.28);margin:16px 0;font-size:13px;">
+      <div style="padding:14px 18px;border-radius:12px;background:#050811;border:1px solid rgba(59,130,246,0.25);margin:16px 0;font-size:13px;">
         <div><strong>Role:</strong> ${params.jobTitle}</div>
         <div><strong>Company:</strong> ${params.companyName} (${params.location})</div>
         ${params.salaryRange ? `<div><strong>Compensation:</strong> ${params.salaryRange}</div>` : ''}
       </div>
       <div style="margin:22px 0;">
         <a href="${params.inviteUrl}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">
-          View Invitation &amp; Apply &rarr;
+          Complete 3-Minute Fast-Track Screen &rarr;
         </a>
       </div>
+      <p style="font-size:12px;color:#94a3b8;">
+        Passing the quick role &amp; logic check sends your profile straight to the hiring manager's shortlist.
+      </p>
     `,
-    `${params.mailingAddress} &bull; <a href="${params.unsubscribeUrl}" style="color:#7dd3fc;">Opt out of role invitations</a>`
+    `${params.mailingAddress} &bull; <a href="${params.unsubscribeUrl}" style="color:#7dd3fc;">One-click opt out of recruiting outreach</a>`
   );
 }
 
@@ -198,11 +207,11 @@ export function buildDunningAlertEmail(params: {
     'Action Needed: Renewal Payment Declined (3-Day Grace Active)',
     'Billing Notice',
     `
-      <p>Your 30-day renewal for <strong>${params.planName}</strong> could not be processed on your saved card.</p>
-      <p>Your active open roles remain live through <strong>${params.graceDeadline}</strong>.</p>
+      <p>Your 30-day renewal for <strong>${params.planName}</strong> could not be processed on your saved card on file.</p>
+      <p>Your active open jobs and Autonomous AI Hunt remain <strong>100% live through ${params.graceDeadline}</strong> so you don't lose candidate momentum.</p>
       <div style="margin-top:20px;">
         <a href="${params.billingUrl}" style="display:inline-block;padding:12px 20px;border-radius:10px;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;">
-          Update Card &amp; Retry Renewal &rarr;
+          Update Card on File &amp; Retry Renewal &rarr;
         </a>
       </div>
     `

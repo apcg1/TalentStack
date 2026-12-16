@@ -46,9 +46,9 @@ interface SquareGlobal {
 }
 
 const PLAN_NAMES: Record<string, string> = {
-  single_post: 'Starter Plan ($99 / 30 days)',
-  growth_5: 'Growth Plan ($349 / 30 days)',
-  scale_15: 'Scale Plan ($799 / 30 days)',
+  single_post: 'Single Job Slot ($99 / 30 days)',
+  growth_5: 'Growth 5-Slot Pack ($349 / 30 days)',
+  scale_15: 'Scale 15-Slot Pack ($799 / 30 days)',
 };
 
 export default function BillingSettingsPage() {
@@ -67,6 +67,8 @@ export default function BillingSettingsPage() {
   const [openJobsUsed, setOpenJobsUsed] = useState(0);
   const [periodEnd, setPeriodEnd] = useState<string | null>(null);
   const [graceUntil, setGraceUntil] = useState<string | null>(null);
+  const [huntQuota, setHuntQuota] = useState(0);
+  const [huntsUsed, setHuntsUsed] = useState(0);
 
   const [billingCompany, setBillingCompany] = useState('');
   const [billingEmail, setBillingEmail] = useState('');
@@ -108,6 +110,8 @@ export default function BillingSettingsPage() {
       setOpenJobsUsed(data.account.openJobsUsed);
       setPeriodEnd(data.account.currentPeriodEnd);
       setGraceUntil(data.account.gracePeriodUntil);
+      setHuntQuota(data.account.monthlyHuntQuota);
+      setHuntsUsed(data.account.huntsUsedThisPeriod);
       setBillingCompany(data.account.billingCompany);
       setBillingEmail(data.account.billingEmail);
       setBillingPostalCode(data.account.billingPostalCode);
@@ -228,7 +232,7 @@ export default function BillingSettingsPage() {
 
       setCardholderName('');
       setConsentAccepted(false);
-      setMessage('Card saved on file and set as default for 30-day billing.');
+      setMessage('Card securely stored on file with Square and set as default for 30-day billing.');
       await loadBilling();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Card save failed.');
@@ -250,7 +254,7 @@ export default function BillingSettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Renewal retry declined.');
-      setMessage('Plan renewed! Your 30-day cycle and open job slots are active.');
+      setMessage('Subscription renewed! Your 30-day cycle and open job slots are fully active.');
       await loadBilling();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Retry failed.');
@@ -279,7 +283,7 @@ export default function BillingSettingsPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Unable to save settings.');
-      setMessage('Billing & scheduling settings saved.');
+      setMessage('Billing & interview scheduling preferences saved.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Save failed.');
     } finally {
@@ -290,7 +294,7 @@ export default function BillingSettingsPage() {
   if (loading) {
     return (
       <div className="min-h-screen power-room-bg flex items-center justify-center">
-        <Loader2 className="w-7 h-7 animate-spin text-sky-300" />
+        <Loader2 className="w-7 h-7 animate-spin text-sky-400" />
       </div>
     );
   }
@@ -298,47 +302,48 @@ export default function BillingSettingsPage() {
   return (
     <div className="min-h-screen power-room-bg text-slate-100">
       <main className="max-w-5xl mx-auto px-6 py-12 space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-blue-400/25 pb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-blue-500/25 pb-6">
           <div>
             <h1 className="text-3xl font-extrabold text-white flex items-center gap-2.5">
-              <CreditCard className="w-7 h-7 text-sky-300" />
-              Billing, Saved Cards &amp; Preferences
+              <CreditCard className="w-7 h-7 text-sky-400" />
+              30-Day Subscription, Cards &amp; Hiring Settings
             </h1>
-            <p className="text-sm text-slate-200 mt-1">
-              Manage your 30-day plan, default payment card, interview scheduling link, and
-              receipts.
+            <p className="text-sm text-slate-300 mt-1">
+              Manage your vaulted Square Card on File, active job slot usage, interview booking link,
+              and receipts.
             </p>
           </div>
           <div className="flex items-center gap-3">
             <Link
               href="/pricing"
-              className="cobalt-btn inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs"
+              className="cobalt-btn inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-xs"
             >
               <DollarSign className="w-4 h-4" />
-              Change Plan
+              Change / Upgrade Plan
             </Link>
             <Link
               href="/post-job"
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/35 text-white font-bold text-xs"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 border border-blue-500/30 text-white font-semibold text-xs"
             >
-              <Sparkles className="w-4 h-4 text-sky-300" />
+              <Sparkles className="w-4 h-4 text-sky-400" />
               Post a Job
             </Link>
           </div>
         </div>
 
+        {/* Past Due 3-Day Grace Alert */}
         {subStatus === 'past_due' && (
           <div className="p-5 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
               <div className="text-xs text-amber-100 space-y-1">
                 <div className="font-bold text-sm text-white">
-                  Renewal Payment Declined — 3-Day Grace Active
+                  Renewal Payment Declined — 3-Day Grace Period Active
                 </div>
                 <p>
-                  Your open roles stay live through{' '}
-                  {graceUntil ? new Date(graceUntil).toLocaleDateString() : 'your grace window'}.
-                  Update your card below and retry renewal.
+                  Your open jobs remain live until{' '}
+                  {graceUntil ? new Date(graceUntil).toLocaleDateString() : 'grace deadline'}. Save
+                  an updated default card below and click Retry Renewal Now.
                 </p>
               </div>
             </div>
@@ -353,22 +358,23 @@ export default function BillingSettingsPage() {
               ) : (
                 <RefreshCw className="w-4 h-4" />
               )}
-              Retry Renewal
+              Retry Renewal Now
             </button>
           </div>
         )}
 
+        {/* Active Subscription Telemetry */}
         <div className="cobalt-card p-6 rounded-2xl grid sm:grid-cols-3 gap-6">
           <div>
-            <div className="text-xs uppercase tracking-wider text-sky-300 font-bold">
-              Active 30-Day Plan
+            <div className="text-xs uppercase tracking-wider text-sky-300 font-semibold">
+              Current 30-Day Plan
             </div>
             <div className="text-lg font-extrabold text-white mt-1">
               {PLAN_NAMES[tier] || 'No Active Plan'}
             </div>
-            <div className="text-xs text-slate-200 mt-0.5">
+            <div className="text-xs text-slate-400 mt-0.5">
               Status:{' '}
-              <span className={subStatus === 'active' ? 'text-sky-300 font-bold' : 'text-amber-300'}>
+              <span className={subStatus === 'active' ? 'text-sky-300 font-semibold' : 'text-amber-300'}>
                 {subStatus.toUpperCase()}
               </span>
               {periodEnd && ` • Next bill ${new Date(periodEnd).toLocaleDateString()}`}
@@ -376,56 +382,58 @@ export default function BillingSettingsPage() {
           </div>
 
           <div>
-            <div className="text-xs uppercase tracking-wider text-sky-300 font-bold">
-              Active Job Slots
+            <div className="text-xs uppercase tracking-wider text-sky-300 font-semibold">
+              Concurrent Active Job Slots
             </div>
             <div className="text-2xl font-extrabold text-white mt-1">
-              {openJobsUsed} <span className="text-slate-300 text-base">/ {activeSlots} open</span>
+              {openJobsUsed} <span className="text-slate-400 text-base">/ {activeSlots} used</span>
             </div>
-            <div className="text-xs text-slate-200 mt-0.5">
-              Close filled positions anytime to rotate slots.
+            <div className="text-xs text-slate-400 mt-0.5">
+              Close filled roles anytime to rotate in new postings.
             </div>
           </div>
 
           <div>
-            <div className="text-xs uppercase tracking-wider text-sky-300 font-bold">
-              Shortlist Delivery
+            <div className="text-xs uppercase tracking-wider text-sky-300 font-semibold">
+              Autonomous AI External Hunts
             </div>
-            <div className="text-lg font-extrabold text-white mt-1">
-              {subStatus === 'active' ? 'Priority Matching Active' : 'Standby'}
+            <div className="text-2xl font-extrabold text-white mt-1">
+              {huntsUsed} <span className="text-slate-400 text-base">/ {huntQuota} this cycle</span>
             </div>
-            <div className="text-xs text-slate-200 mt-0.5">
-              Instant shortlist email alerts enabled.
+            <div className="text-xs text-slate-400 mt-0.5">
+              Internal Talent Pool matches are unlimited.
             </div>
           </div>
         </div>
 
         {message && (
-          <div className="p-4 rounded-xl bg-blue-600/25 border border-sky-400/45 text-white text-xs flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
+          <div className="p-4 rounded-xl bg-blue-600/20 border border-sky-400/40 text-sky-200 text-xs flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0" />
             <span>{message}</span>
           </div>
         )}
         {error && (
-          <div className="p-4 rounded-xl bg-red-500/15 border border-red-400/40 text-red-100 text-xs">
+          <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
             {error}
           </div>
         )}
 
         <div className="grid lg:grid-cols-2 gap-8">
+          {/* Left: Stored Cards + Vault Form */}
           <section className="space-y-6">
             <div className="cobalt-card p-6 rounded-2xl space-y-4">
               <h2 className="text-lg font-bold text-white">Saved Cards on File</h2>
               {cards.length === 0 ? (
-                <p className="text-xs text-slate-200">
-                  No cards saved on file yet. Add a card below for 30-day recurring billing.
+                <p className="text-xs text-slate-400">
+                  No cards saved on file yet. Vault a card below for 1-click subscriptions and
+                  seamless 30-day recurring renewals.
                 </p>
               ) : (
                 <div className="space-y-3">
                   {cards.map((card) => (
                     <div
                       key={card.id}
-                      className="p-4 rounded-xl bg-[#060b19] border border-blue-400/25 flex items-center justify-between gap-3"
+                      className="p-4 rounded-xl bg-[#050811] border border-blue-500/25 flex items-center justify-between gap-3"
                     >
                       <div>
                         <div className="flex items-center gap-2 text-sm font-bold text-white">
@@ -433,12 +441,12 @@ export default function BillingSettingsPage() {
                             {card.cardBrand} •••• {card.last4}
                           </span>
                           {card.isDefault && (
-                            <span className="cobalt-pill text-[10px] px-2 py-0.5 rounded-full font-bold">
-                              Default
+                            <span className="cobalt-pill text-[10px] px-2 py-0.5 rounded-full font-semibold">
+                              Default Auto-Pay
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-200 mt-0.5">
+                        <div className="text-xs text-slate-400 mt-0.5">
                           Expires {String(card.expMonth).padStart(2, '0')}/{card.expYear}
                         </div>
                       </div>
@@ -457,7 +465,7 @@ export default function BillingSettingsPage() {
                               await loadBilling();
                               setBusyCardId(null);
                             }}
-                            className="px-2.5 py-1.5 rounded-lg bg-[#0c142c] border border-blue-400/35 text-xs font-semibold text-white cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-blue-500/30 text-xs text-sky-300 cursor-pointer"
                           >
                             Set Default
                           </button>
@@ -473,7 +481,7 @@ export default function BillingSettingsPage() {
                             await loadBilling();
                             setBusyCardId(null);
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#0c142c] border border-red-400/35 text-xs font-semibold text-red-200 cursor-pointer"
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-red-500/30 text-xs text-red-300 cursor-pointer"
                         >
                           Remove
                         </button>
@@ -485,46 +493,42 @@ export default function BillingSettingsPage() {
             </div>
 
             <form onSubmit={handleSaveCard} className="cobalt-card p-6 rounded-2xl space-y-4">
-              <h2 className="text-lg font-bold text-white">Add a Card on File</h2>
+              <h2 className="text-lg font-bold text-white">Vault a New Card on File</h2>
               {!sdkConfig?.applicationId ? (
-                <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-100 text-xs">
+                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
                   Add <strong>SQUARE_APPLICATION_ID</strong> in Cloudflare Variables and Secrets to
-                  enable embedded card vaulting.
+                  display the embedded Square Card-on-File vault form.
                 </div>
               ) : (
                 <>
                   <div className="grid sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-200 mb-1">
-                        Cardholder Name
-                      </label>
+                      <label className="block text-xs text-slate-300 mb-1">Cardholder Name</label>
                       <input
                         type="text"
                         required
                         value={cardholderName}
                         onChange={(e) => setCardholderName(e.target.value)}
                         placeholder="Jane Smith"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-200 mb-1">
-                        Billing ZIP Code
-                      </label>
+                      <label className="block text-xs text-slate-300 mb-1">Billing ZIP Code</label>
                       <input
                         type="text"
                         required
                         value={cardPostalCode}
                         onChange={(e) => setCardPostalCode(e.target.value)}
                         placeholder="07066"
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1.5">
-                      Encrypted Card Input (Square Vault)
+                    <label className="block text-xs text-slate-300 mb-1.5">
+                      Encrypted Card Input (Square PCI Vault)
                     </label>
                     <div
                       ref={cardContainerRef}
@@ -532,7 +536,7 @@ export default function BillingSettingsPage() {
                     />
                   </div>
 
-                  <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+                  <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={consentAccepted}
@@ -541,7 +545,7 @@ export default function BillingSettingsPage() {
                     />
                     <span>
                       I authorize TalentStack to store this card on file with Square and charge my
-                      selected 30-day recurring plan until canceled.
+                      selected 30-day recurring subscription until canceled.
                     </span>
                   </label>
 
@@ -558,65 +562,68 @@ export default function BillingSettingsPage() {
             </form>
           </section>
 
+          {/* Right: Billing & Scheduling Settings + Receipts */}
           <section className="space-y-6">
             <form onSubmit={handleSaveSettings} className="cobalt-card p-6 rounded-2xl space-y-4">
               <h2 className="text-lg font-bold text-white">
                 Billing Profile &amp; Interview Booking Link
               </h2>
               <div>
-                <label className="block text-xs font-semibold text-slate-200 mb-1">
-                  Company Legal Name
+                <label className="block text-xs text-slate-300 mb-1">
+                  Company Legal / Receipt Name
                 </label>
                 <input
                   type="text"
                   value={billingCompany}
                   onChange={(e) => setBillingCompany(e.target.value)}
-                  placeholder="Acme Operations LLC"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                  placeholder="Acme Logistics LLC"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                 />
               </div>
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-200 mb-1">
-                    Alert &amp; Receipt Email
+                  <label className="block text-xs text-slate-300 mb-1">
+                    Applicant Alert &amp; Receipt Email
                   </label>
                   <input
                     type="email"
                     value={billingEmail}
                     onChange={(e) => setBillingEmail(e.target.value)}
                     placeholder="hiring@company.com"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-200 mb-1">
-                    Billing ZIP
-                  </label>
+                  <label className="block text-xs text-slate-300 mb-1">Billing ZIP</label>
                   <input
                     type="text"
                     value={billingPostalCode}
                     onChange={(e) => setBillingPostalCode(e.target.value)}
                     placeholder="07066"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-200 mb-1">
-                  Interview Scheduling Link (Calendly, Cal.com, Google Schedule)
+                <label className="block text-xs text-slate-300 mb-1">
+                  1-Click Interview Booking URL (Calendly, Cal.com, Google Schedule)
                 </label>
                 <input
                   type="url"
                   value={schedulingUrl}
                   onChange={(e) => setSchedulingUrl(e.target.value)}
-                  placeholder="https://calendly.com/your-team/interview"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                  placeholder="https://calendly.com/your-team/15min-screen"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                 />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Automatically inserted when you send a 1-click Interview Invite from the Candidate
+                  Vault.
+                </p>
               </div>
 
-              <label className="flex items-start gap-2.5 text-xs text-slate-200 pt-1 cursor-pointer">
+              <label className="flex items-start gap-2.5 text-xs text-slate-300 pt-1 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={autoRenew}
@@ -624,15 +631,15 @@ export default function BillingSettingsPage() {
                   className="mt-0.5"
                 />
                 <span>
-                  Automatically renew my 30-day plan on my default saved card (uncheck anytime to
-                  end at period close).
+                  Keep my 30-day subscription active with automatic monthly renewal on my default
+                  Card on File (uncheck anytime to stop at period end).
                 </span>
               </label>
 
               <button
                 type="submit"
                 disabled={savingSettings}
-                className="px-5 py-2.5 rounded-xl bg-[#162754] hover:bg-[#1e3570] border border-blue-400/40 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-blue-950/80 hover:bg-blue-900 border border-blue-400/35 text-white font-semibold text-xs inline-flex items-center gap-2 cursor-pointer"
               >
                 {savingSettings && <Loader2 className="w-4 h-4 animate-spin" />}
                 Save Preferences
@@ -640,22 +647,22 @@ export default function BillingSettingsPage() {
             </form>
 
             <div className="cobalt-card p-6 rounded-2xl space-y-4">
-              <h2 className="text-lg font-bold text-white">Billing History</h2>
+              <h2 className="text-lg font-bold text-white">Subscription &amp; Order History</h2>
               {orders.length === 0 ? (
-                <p className="text-xs text-slate-200">No charges recorded yet.</p>
+                <p className="text-xs text-slate-400">No subscription charges yet.</p>
               ) : (
                 <div className="space-y-2.5">
                   {orders.map((ord) => (
                     <div
                       key={ord.id}
-                      className="p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 flex items-center justify-between gap-2 text-xs"
+                      className="p-3.5 rounded-xl bg-[#050811] border border-blue-500/20 flex items-center justify-between gap-2 text-xs"
                     >
                       <div>
-                        <div className="font-bold text-white">
+                        <div className="font-semibold text-white">
                           {PLAN_NAMES[ord.plan_key] || ord.plan_key}
-                          {ord.is_renewal ? ' (Renewal)' : ''}
+                          {ord.is_renewal ? ' (Auto-Renewal)' : ''}
                         </div>
-                        <div className="text-slate-200">
+                        <div className="text-slate-400">
                           {new Date(ord.created_at).toLocaleDateString()}
                         </div>
                       </div>
@@ -663,13 +670,7 @@ export default function BillingSettingsPage() {
                         <div className="font-bold text-white">
                           ${(ord.amount_cents / 100).toFixed(2)}
                         </div>
-                        <div
-                          className={
-                            ord.status === 'completed'
-                              ? 'text-sky-300 font-semibold'
-                              : 'text-amber-300'
-                          }
-                        >
+                        <div className={ord.status === 'completed' ? 'text-sky-400' : 'text-amber-300'}>
                           {ord.status}
                         </div>
                       </div>

@@ -36,17 +36,18 @@ async function searchWebSignals(
     ? 'Remote'
     : job.location.split(',')[0] || 'New Jersey';
 
+  // 1. Serper Google X-Ray Search across LinkedIn Posts & Profiles
   if (env.serperApiKey) {
     const queries = [
       {
         q: `site:linkedin.com/posts "${job.title}" ("open to work" OR "#opentowork" OR "laid off" OR "looking for my next role") "${locToken}"`,
-        type: 'priority_match',
-        label: 'Priority Match',
+        type: 'layoff_post',
+        label: 'LinkedIn Open-to-Work / Transition Post',
       },
       {
         q: `site:linkedin.com/in "${job.title}" "${skill}" ("open to work" OR "seeking new opportunities" OR "available immediately") "${locToken}"`,
-        type: 'priority_match',
-        label: 'Priority Match',
+        type: 'open_to_work',
+        label: 'LinkedIn #OpenToWork Profile Signal',
       },
     ];
 
@@ -71,7 +72,7 @@ async function searchWebSignals(
             .trim();
           const snippet = org.snippet || '';
           results.push({
-            fullName: cleanName.slice(0, 70) || 'Candidate',
+            fullName: cleanName.slice(0, 70) || 'Prospective Candidate',
             headline: `${job.title} • ${locToken}`,
             location: locToken,
             sourceUrl: org.link || '',
@@ -81,18 +82,16 @@ async function searchWebSignals(
             email: extractEmailFromText(snippet),
             phone: null,
             smsConsent: false,
-            fitScore: Math.min(
-              94,
-              74 + (snippet.toLowerCase().includes(skill.toLowerCase()) ? 12 : 4)
-            ),
+            fitScore: Math.min(94, 74 + (snippet.toLowerCase().includes(skill.toLowerCase()) ? 12 : 4)),
           });
         }
       } catch {
-        // continue silently
+        // continue
       }
     }
   }
 
+  // 2. Exa Neural People & Portfolio Availability Search
   if (env.exaApiKey) {
     try {
       const res = await fetch('https://api.exa.ai/search', {
@@ -102,7 +101,7 @@ async function searchWebSignals(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          query: `${job.title} ${skill} in ${locToken} open to work seeking new role contact email`,
+          query: `${job.title} ${skill} in ${locToken} open to work laid off seeking new role contact email`,
           numResults: 8,
           type: 'auto',
         }),
@@ -114,12 +113,12 @@ async function searchWebSignals(
         for (const r of data.results || []) {
           const txt = r.text || '';
           results.push({
-            fullName: (r.title || 'Candidate').split(/[-|]/)[0].trim().slice(0, 70),
+            fullName: (r.title || 'Web Talent Match').split(/[-|]/)[0].trim().slice(0, 70),
             headline: `${job.title} Specialist`,
             location: locToken,
             sourceUrl: r.url || '',
-            signalType: 'priority_match',
-            signalLabel: 'Priority Match',
+            signalType: 'web_profile',
+            signalLabel: 'Web / Portfolio Availability Signal',
             snippet: txt.slice(0, 260),
             email: extractEmailFromText(txt),
             phone: null,
@@ -129,7 +128,7 @@ async function searchWebSignals(
         }
       }
     } catch {
-      // continue silently
+      // continue
     }
   }
 
@@ -161,6 +160,7 @@ export async function POST(req: Request) {
       auth: { persistSession: false },
     });
 
+    // Manual override: promote a below-threshold hunted candidate into Employer Review
     if (body.manualOverrideProspectId && employerUserId) {
       const { data: p } = await admin
         .from('hunt_prospects')
@@ -179,6 +179,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, overridden: true });
     }
 
+    // Co-Pilot 1-click approve single prospect outreach
     if (body.approveProspectId && employerUserId) {
       const { data: prospect } = await admin
         .from('hunt_prospects')
@@ -189,7 +190,7 @@ export async function POST(req: Request) {
 
       if (!prospect || !prospect.email) {
         return NextResponse.json(
-          { error: 'Direct email unavailable for this profile.' },
+          { error: 'Prospect has no direct email enriched; open their LinkedIn URL directly.' },
           { status: 400 }
         );
       }
@@ -200,7 +201,7 @@ export async function POST(req: Request) {
 
       await sendTransactionalEmail(env, {
         to: prospect.email,
-        subject: `Shortlist Invitation: ${jobRec.title} at ${jobRec.company_name}`,
+        subject: `Fast-Track Invite: ${jobRec.title} at ${jobRec.company_name}`,
         html: buildHuntInviteEmail({
           prospectName: prospect.full_name,
           jobTitle: jobRec.title,
@@ -209,7 +210,7 @@ export async function POST(req: Request) {
           salaryRange: jobRec.salary_range || '',
           personalizedMessage:
             prospect.outreach_body ||
-            `Hi ${prospect.full_name.split(' ')[0]},\n\nYour background stood out as a strong match for our open ${jobRec.title} position at ${jobRec.company_name}. We invite you to apply directly to our priority shortlist below.`,
+            `Hi ${prospect.full_name.split(' ')[0]},\n\nOur hiring team came across your background and wanted to invite you to fast-track directly to our shortlist for ${jobRec.title} at ${jobRec.company_name}.`,
           inviteUrl,
           unsubscribeUrl: unsubUrl,
           mailingAddress: env.mailingAddress,
@@ -224,6 +225,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, contacted: 1 });
     }
 
+    // Sweep open jobs with hunt_mode in ('copilot', 'autonomous')
     let query = admin
       .from('jobs')
       .select(
@@ -245,13 +247,14 @@ export async function POST(req: Request) {
     for (const job of activeJobs || []) {
       const { data: emp } = await admin
         .from('profiles')
-        .select('monthly_hunt_quota, hunts_used_this_period')
+        .select('monthly_hunt_quota, hunts_used_this_period, subscription_status')
         .eq('id', job.employer_id)
         .maybeSingle();
 
       const quota = emp?.monthly_hunt_quota ?? 50;
       let used = emp?.hunts_used_this_period ?? 0;
 
+      // 1. Internal TalentStack Talent Pool & Past Candidates (Zero Quota Cost)
       const { data: poolLeads } = await admin
         .from('talent_pool_leads')
         .select('full_name, email, phone, sms_consent, target_role, resume_summary, linkedin_url')
@@ -269,7 +272,7 @@ export async function POST(req: Request) {
           location: job.location,
           sourceUrl: l.linkedin_url || '',
           signalType: 'vault_match',
-          signalLabel: 'Priority Match',
+          signalLabel: 'TalentStack Internal Vault Match',
           snippet: (l.resume_summary || '').slice(0, 240),
           email: l.email.toLowerCase(),
           phone: l.phone,
@@ -277,12 +280,16 @@ export async function POST(req: Request) {
           fitScore: 84,
         }));
 
-      const externalSignals = used < quota ? await searchWebSignals(env, job) : [];
+      // 2. External LinkedIn & Web Open-to-Work Signals
+      const externalSignals =
+        used < quota ? await searchWebSignals(env, job) : [];
+
       const combined = [...internalSignals, ...externalSignals];
 
       for (const sig of combined) {
         if (sig.fitScore < Math.max(60, (job.hunt_min_fit ?? 75) - 10)) continue;
 
+        // Check global suppression
         if (sig.email) {
           const { data: sup } = await admin
             .from('outreach_suppressions')
@@ -292,6 +299,7 @@ export async function POST(req: Request) {
           if (sup) continue;
         }
 
+        // Deduplicate per job by email or sourceUrl
         if (sig.email) {
           const { data: dup } = await admin
             .from('hunt_prospects')
@@ -311,8 +319,7 @@ export async function POST(req: Request) {
         }
 
         const firstName = sig.fullName.split(/\s+/)[0] || 'there';
-        // Discreet, executive invitation — never reveals sourcing signals
-        const messageBody = `Hi ${firstName},\n\nYour professional background stood out as a strong match for our open ${job.title} opportunity at ${job.company_name} (${job.location}${job.salary_range ? ` • ${job.salary_range}` : ''}).\n\nYou are invited to submit a priority application directly to our hiring team's shortlist using the private link below.`;
+        const messageBody = `Hi ${firstName},\n\nWe spotted your ${sig.signalLabel.toLowerCase()} and thought your background aligned strongly with our open ${job.title} role at ${job.company_name} (${job.location}${job.salary_range ? ` • ${job.salary_range}` : ''}).\n\nInstead of a traditional resume black hole, you can take our 3-minute Fast-Track role screen below—passing puts your profile directly on our hiring manager's desk today.`;
 
         const shouldAutoSend =
           job.hunt_mode === 'autonomous' &&
@@ -329,13 +336,13 @@ export async function POST(req: Request) {
             location: sig.location,
             source_url: sig.sourceUrl || null,
             signal_type: sig.signalType,
-            signal_label: 'Priority Match',
+            signal_label: sig.signalLabel,
             signal_snippet: sig.snippet,
             email: sig.email,
             phone: sig.phone,
             sms_consent: sig.smsConsent,
             profile_fit_score: sig.fitScore,
-            outreach_subject: `Shortlist Invitation: ${job.title} at ${job.company_name}`,
+            outreach_subject: `Fast-Track Invite: ${job.title} at ${job.company_name}`,
             outreach_body: messageBody,
             outreach_status: shouldAutoSend ? 'contacted' : 'discovered',
             contacted_at: shouldAutoSend ? new Date().toISOString() : null,
@@ -352,7 +359,7 @@ export async function POST(req: Request) {
 
           await sendTransactionalEmail(env, {
             to: sig.email,
-            subject: `Shortlist Invitation: ${job.title} at ${job.company_name}`,
+            subject: `Fast-Track Invite: ${job.title} at ${job.company_name}`,
             html: buildHuntInviteEmail({
               prospectName: sig.fullName,
               jobTitle: job.title,
@@ -370,7 +377,7 @@ export async function POST(req: Request) {
             await sendCompliantOptInSms(env, {
               toPhone: sig.phone,
               hasExplicitConsent: true,
-              body: `${job.company_name} invited you to apply for ${job.title} (${job.salary_range || job.location}): ${inviteUrl}`,
+              body: `TalentStack Fast-Track: ${job.company_name} matched you for ${job.title} (${job.salary_range || job.location}). 3-min screen: ${inviteUrl}`,
             });
           }
 
@@ -385,11 +392,12 @@ export async function POST(req: Request) {
         }
       }
 
+      // 3. Single 48-Hour Nudge for Contacted Prospects Who Haven't Finished Screening
       if (job.hunt_mode === 'autonomous') {
         const twoDaysAgo = new Date(Date.now() - 48 * 3_600_000).toISOString();
         const { data: stale } = await admin
           .from('hunt_prospects')
-          .select('id, full_name, email, invite_token')
+          .select('id, full_name, email, phone, sms_consent, invite_token')
           .eq('job_id', job.id)
           .eq('outreach_status', 'contacted')
           .is('nudged_at', null)
@@ -403,14 +411,14 @@ export async function POST(req: Request) {
 
           await sendTransactionalEmail(env, {
             to: st.email,
-            subject: `Reminder: ${job.title} shortlist invitation at ${job.company_name}`,
+            subject: `Quick reminder: ${job.title} Fast-Track slot at ${job.company_name}`,
             html: buildHuntInviteEmail({
               prospectName: st.full_name,
               jobTitle: job.title,
               companyName: job.company_name,
               location: job.location,
               salaryRange: job.salary_range || '',
-              personalizedMessage: `Hi ${st.full_name.split(' ')[0]},\n\nFollowing up briefly—your priority shortlist link for ${job.title} at ${job.company_name} remains open if you would like to be considered.`,
+              personalizedMessage: `Hi ${st.full_name.split(' ')[0]},\n\nJust one quick follow-up—your Fast-Track screening link for ${job.title} at ${job.company_name} is still open if you'd like to jump straight onto the hiring manager's review list.`,
               inviteUrl,
               unsubscribeUrl: unsubUrl,
               mailingAddress: env.mailingAddress,
@@ -431,10 +439,15 @@ export async function POST(req: Request) {
       discovered: discoveredCount,
       contacted: contactedCount,
       nudged: nudgedCount,
+      externalSignalProvidersConfigured: {
+        serper: Boolean(env.serperApiKey),
+        exa: Boolean(env.exaApiKey),
+        twilioSms: Boolean(env.twilioAccountSid && env.twilioPhoneNumber),
+      },
     });
   } catch (err: unknown) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Pipeline refresh failed.' },
+      { error: err instanceof Error ? err.message : 'Autonomous hunt sweep failed.' },
       { status: 500 }
     );
   }

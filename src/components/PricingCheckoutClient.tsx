@@ -10,12 +10,16 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  ExternalLink,
+  Globe,
   Loader2,
   Send,
   Sparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import {
+  SHARED_PLAN_FEATURES,
   SUBSCRIPTION_PLANS,
   type SubscriptionPlanKey,
 } from '@/lib/billing/plans';
@@ -39,23 +43,13 @@ interface StoredCardOption {
   isDefault: boolean;
 }
 
-const TIER_SUMMARIES: Record<SubscriptionPlanKey, string[]> = {
-  single_post: [
-    '1 Active Open Role (rotate anytime)',
-    'Automated Candidate Vetting & Shortlisting',
-    'Full Decision & Review Workspace',
-  ],
-  growth_5: [
-    '5 Active Open Roles (rotate anytime)',
-    'Expanded Talent Reach & Priority Matching',
-    'Verified Employer Profile Badge',
-  ],
-  scale_15: [
-    '15 Active Open Roles (rotate anytime)',
-    'Maximum Network Visibility & Featured Placement',
-    'Verified Badge + Priority Shortlist Delivery',
-  ],
-};
+const SYNDICATION_PARTNERS = [
+  { name: 'Indeed 2026 XML Feed', param: 'indeed' },
+  { name: 'ZipRecruiter Partner Feed', param: 'ziprecruiter' },
+  { name: 'Jooble Dedicated XML', param: 'jooble' },
+  { name: 'Talent.com Feed', param: 'talent' },
+  { name: 'Careerjet / PostJobFree XML', param: 'careerjet' },
+];
 
 export default function PricingCheckoutClient({
   isSignedIn,
@@ -66,6 +60,7 @@ export default function PricingCheckoutClient({
   currentPeriodEnd: initialPeriodEnd,
   checkoutSuccess,
   redirectReason,
+  siteOrigin,
 }: PricingProps) {
   const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -86,7 +81,7 @@ export default function PricingCheckoutClient({
   const [entName, setEntName] = useState('');
   const [entEmail, setEntEmail] = useState('');
   const [entPhone, setEntPhone] = useState('');
-  const [entSlots, setEntSlots] = useState('16–30 Active Slots');
+  const [entSlots, setEntSlots] = useState('16–30 Active Job Slots');
   const [entNotes, setEntNotes] = useState('');
   const [entSending, setEntSending] = useState(false);
   const [entSent, setEntSent] = useState(false);
@@ -144,7 +139,7 @@ export default function PricingCheckoutClient({
         setStatus('active');
         setPeriodEnd(data.currentPeriodEnd || null);
         setInstantSuccess(
-          `${SUBSCRIPTION_PLANS[planKey].shortName} plan activated. Your ${SUBSCRIPTION_PLANS[planKey].activeSlots} active slot(s) are ready.`
+          `${SUBSCRIPTION_PLANS[planKey].shortName} activated on your saved card! You now have ${SUBSCRIPTION_PLANS[planKey].activeSlots} active job slot(s) and Autonomous AI Hunt unlocked.`
         );
         setLoadingPlan(null);
         return;
@@ -196,54 +191,54 @@ export default function PricingCheckoutClient({
   }
 
   const planOrder: SubscriptionPlanKey[] = ['single_post', 'growth_5', 'scale_15'];
-  const uniformButtonClass =
-    'w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-xs bg-[#162754] hover:bg-[#1e3570] border border-blue-400/40 hover:border-sky-300/60 text-white transition cursor-pointer';
 
   return (
     <div className="min-h-screen power-room-bg text-slate-100">
       <main className="max-w-6xl mx-auto px-6 py-14 space-y-12">
-        {/* Redirect Notice */}
+        {/* Paywall Redirect Banner */}
         {redirectReason && (
-          <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/45 text-amber-100 text-sm flex items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-amber-300 shrink-0" />
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/40 text-amber-200 text-sm flex items-center gap-3 shadow-[0_0_24px_rgba(245,158,11,0.2)]">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
             <span>
               {redirectReason === 'no_slots'
-                ? `All ${slots} active job slot(s) on your plan are currently in use. Select a higher tier below or close a filled role in your workspace.`
-                : 'Select a 30-day hiring plan below to publish your role and start receiving vetted candidates.'}
+                ? `All ${slots} active open job slot(s) on your current 30-day plan are in use. Upgrade your tier below for instant extra slots, or close a filled role in your Employer Command Center.`
+                : 'An active 30-day recurring TalentStack plan is required before publishing a direct job listing. Choose a slot tier below to unlock posting, AI Logic Assessments, and Autonomous Candidate Hunting immediately.'}
             </span>
           </div>
         )}
 
-        {/* Minimal, Results-Focused Hero */}
-        <div className="text-center max-w-2xl mx-auto space-y-3">
-          <div className="cobalt-pill inline-flex items-center gap-2 px-3.5 py-1 rounded-full text-xs font-bold">
-            Simple 30-Day Plans • Full Platform Access on Every Tier
+        {/* Hero */}
+        <div className="text-center max-w-3xl mx-auto space-y-4">
+          <div className="cobalt-pill inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold">
+            <Zap className="w-3.5 h-3.5 text-sky-300" />
+            30-Day Recurring Hiring Engine • Autonomous AI Headhunter Included on Every Plan
           </div>
           <h1 className="text-4xl md:text-5xl font-extrabold tracking-tight text-white">
-            Built for hiring results.
+            Don&apos;t wait for applicants. Let AI hunt &amp; screen them.
           </h1>
-          <p className="text-base text-slate-200">
-            Every plan includes our complete hiring system. Choose how many active roles you want
-            running at once.
+          <p className="text-base text-slate-300">
+            Every tier unlocks the complete TalentStack Power Room: Autonomous LinkedIn &amp; web
+            open-to-work hunting, Role Knowledge + Applied Logic testing, 0–100 candidate grading,
+            editable AI Interview Toolkits, and 10x Company Hubs. Scale strictly by active job slots.
           </p>
         </div>
 
-        {/* Employer Active Slot & Card Bar */}
+        {/* Employer Active Slot & Card-on-File Bar */}
         {isSignedIn && (
           <div className="cobalt-card p-5 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1">
-              <div className="text-xs uppercase tracking-wider text-sky-300 font-bold">
-                Current Plan &amp; Slot Capacity
+              <div className="text-xs uppercase tracking-wider text-sky-300 font-semibold">
+                Your 30-Day Subscription &amp; Active Job Slots
               </div>
-              <div className="text-base font-bold text-white">
+              <div className="text-lg font-bold text-white">
                 {status === 'active' && slots > 0 ? (
                   <span>
-                    <strong className="text-sky-300">
+                    <strong className="text-sky-400">
                       {usedSlots} / {slots}
                     </strong>{' '}
-                    Active Slots in Use ({tier.replace('_', ' ').toUpperCase()})
+                    Active Open Slots Used ({tier.replace('_', ' ').toUpperCase()})
                     {periodEnd && (
-                      <span className="text-xs text-slate-300 font-normal ml-2">
+                      <span className="text-xs text-slate-400 font-normal ml-2">
                         • Renews{' '}
                         {new Date(periodEnd).toLocaleDateString('en-US', {
                           month: 'short',
@@ -254,7 +249,9 @@ export default function PricingCheckoutClient({
                     )}
                   </span>
                 ) : (
-                  <span className="text-slate-200">No active 30-day plan selected yet</span>
+                  <span className="text-slate-300">
+                    No active 30-day slot plan • Activate below to publish &amp; launch Autonomous Hunt
+                  </span>
                 )}
               </div>
             </div>
@@ -264,32 +261,32 @@ export default function PricingCheckoutClient({
                 value={selectedCardId}
                 onChange={(e) => setSelectedCardId(e.target.value)}
                 aria-label="Payment method"
-                className="px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                className="px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/35 text-xs text-white"
               >
                 {cards.map((c) => (
                   <option key={c.id} value={c.id}>
-                    Card on File: {c.cardBrand} •••• {c.last4}
+                    Saved Card: {c.cardBrand} •••• {c.last4}
                     {c.isDefault ? ' (Default)' : ''}
                   </option>
                 ))}
-                <option value="hosted">Square Checkout (New Card)</option>
+                <option value="hosted">Square Checkout (New Card / Apple Pay)</option>
               </select>
 
               <Link
                 href="/settings/billing"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/35 hover:border-sky-300 text-white font-bold text-xs transition"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 border border-blue-500/30 hover:border-sky-400/50 text-white font-semibold text-xs transition"
               >
-                <CreditCard className="w-3.5 h-3.5 text-sky-300" />
-                {cards.length > 0 ? 'Manage Cards' : 'Save Card'}
+                <CreditCard className="w-3.5 h-3.5 text-sky-400" />
+                {cards.length > 0 ? 'Manage Cards' : '+ Save Card on File'}
               </Link>
 
               {slots > usedSlots && (
                 <Link
                   href="/post-job"
-                  className="cobalt-btn inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs"
+                  className="cobalt-btn inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-xs"
                 >
                   <Sparkles className="w-4 h-4" />
-                  Post a Job
+                  Post a Job Now
                 </Link>
               )}
             </div>
@@ -297,34 +294,40 @@ export default function PricingCheckoutClient({
         )}
 
         {(checkoutSuccess || instantSuccess) && (
-          <div className="p-4 rounded-2xl bg-blue-600/20 border border-sky-400/45 text-white text-sm flex items-center justify-between gap-3">
+          <div className="p-4 rounded-2xl bg-blue-600/15 border border-sky-400/40 text-sky-200 text-sm flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-5 h-5 text-sky-300 shrink-0" />
-              <span>{instantSuccess || 'Payment confirmed! Your active slots are ready.'}</span>
+              <CheckCircle2 className="w-5 h-5 text-sky-400 shrink-0" />
+              <span>
+                {instantSuccess ||
+                  'Square subscription payment confirmed! Your active job slots and AI Hunt Engine are live.'}
+              </span>
             </div>
             <Link
               href="/post-job"
               className="cobalt-btn px-4 py-2 rounded-xl text-xs font-bold shrink-0"
             >
-              Post a Role &rarr;
+              Launch Job Studio &rarr;
             </Link>
           </div>
         )}
 
         {error && (
-          <div className="p-4 rounded-2xl bg-red-500/15 border border-red-400/40 text-red-100 text-xs">
+          <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
             {error}
           </div>
         )}
 
-        {/* 4 Uniform Plan Cards (All Buttons Identical Visual Weight — No Extra Glow on Growth) */}
+        {/* 4 Tiers Grid: $99 / $349 / $799 / Custom Enterprise */}
         <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-5 items-stretch">
           {planOrder.map((key) => {
             const plan = SUBSCRIPTION_PLANS[key];
+            const isPopular = key === 'growth_5';
             return (
               <div
                 key={key}
-                className="cobalt-card p-6 rounded-2xl flex flex-col justify-between space-y-6"
+                className={`${
+                  isPopular ? 'cobalt-card-featured' : 'cobalt-card'
+                } p-6 rounded-2xl flex flex-col justify-between space-y-6`}
               >
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
@@ -335,7 +338,7 @@ export default function PricingCheckoutClient({
                       {plan.shortName}
                     </span>
                     {plan.savingsBadge && (
-                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-600/30 border border-sky-400/40 text-sky-200">
+                      <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-400 text-slate-950">
                         {plan.savingsBadge}
                       </span>
                     )}
@@ -346,20 +349,47 @@ export default function PricingCheckoutClient({
                       <span className="text-4xl font-extrabold text-white">
                         {plan.priceDisplay}
                       </span>
-                      <span className="text-xs text-slate-300">/ 30 days</span>
+                      <span className="text-xs text-slate-400">/ 30 days</span>
                     </div>
-                    <div className="text-xs text-sky-200 font-semibold mt-1">
-                      {plan.perSlotDisplay} • Monthly recurring
+                    <div className="text-xs text-sky-300 font-semibold mt-1">
+                      {plan.perSlotDisplay} • Auto-renews monthly
                     </div>
                   </div>
 
-                  <ul className="space-y-2.5 text-xs text-slate-100 pt-2 border-t border-blue-400/20">
-                    {TIER_SUMMARIES[key].map((line) => (
-                      <li key={line} className="flex items-start gap-2">
-                        <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-                        <span>{line}</span>
+                  <div className="p-3 rounded-xl bg-[#050811]/80 border border-blue-500/25 space-y-1.5 text-xs">
+                    <div className="font-bold text-white">
+                      • {plan.activeSlots} Concurrent Active Open{' '}
+                      {plan.activeSlots === 1 ? 'Job' : 'Jobs'}
+                    </div>
+                    <div className="text-sky-300 font-semibold">
+                      • {plan.monthlyHuntQuota} Autonomous AI External Hunts / mo
+                    </div>
+                    <div className="text-slate-400 text-[11px]">
+                      Rotate new roles into open slots anytime a position fills.
+                    </div>
+                  </div>
+
+                  <ul className="space-y-2 text-xs text-slate-200">
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                      <span>100% Full AI Assessment, Applied Logic &amp; Interview Toolkit</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                      <span>10x Company Hub + Candidate Rating Vault + Instant Email Alerts</span>
+                    </li>
+                    {plan.includesVerifiedBadge && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                        <span>Automatic Verified Employer Trust Badge</span>
                       </li>
-                    ))}
+                    )}
+                    {plan.includesFeaturedGlow && (
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                        <span>Pinned Electric Cobalt Featured Placement in Search</span>
+                      </li>
+                    )}
                   </ul>
                 </div>
 
@@ -367,48 +397,61 @@ export default function PricingCheckoutClient({
                   type="button"
                   disabled={loadingPlan !== null}
                   onClick={() => void handleSubscribe(key)}
-                  className={uniformButtonClass}
+                  className={`w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-xs transition cursor-pointer ${
+                    isPopular
+                      ? 'cobalt-btn'
+                      : 'bg-blue-950/70 hover:bg-blue-900/80 border border-blue-400/35 text-white'
+                  }`}
                 >
                   {loadingPlan === key ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <ArrowRight className="w-4 h-4 text-sky-300" />
+                    <ArrowRight className="w-4 h-4" />
                   )}
                   {selectedCardId !== 'hosted'
-                    ? `Select ${plan.shortName} (${plan.priceDisplay})`
-                    : `Select ${plan.shortName}`}
+                    ? `1-Click Activate (${plan.priceDisplay}/mo)`
+                    : `Start ${plan.shortName}`}
                 </button>
               </div>
             );
           })}
 
           {/* Tier 4: Custom Enterprise */}
-          <div className="cobalt-card p-6 rounded-2xl flex flex-col justify-between space-y-6">
+          <div className="cobalt-card p-6 rounded-2xl flex flex-col justify-between space-y-6 border-sky-400/40">
             <div className="space-y-4">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-300">
                 <Building2 className="w-4 h-4" />
-                Enterprise
+                Custom Enterprise
               </div>
-
               <div>
-                <div className="text-4xl font-extrabold text-white">Custom</div>
-                <div className="text-xs text-sky-200 font-semibold mt-1">
-                  16+ Active Job Slots
+                <div className="text-3xl font-extrabold text-white">Custom</div>
+                <div className="text-xs text-sky-300 font-semibold mt-1">
+                  16+ Active Slots • Multi-Location &amp; High-Volume
                 </div>
               </div>
 
-              <ul className="space-y-2.5 text-xs text-slate-100 pt-2 border-t border-blue-400/20">
+              <div className="p-3 rounded-xl bg-[#050811]/80 border border-blue-500/25 space-y-1.5 text-xs">
+                <div className="font-bold text-white">• 16 to 250+ Concurrent Open Roles</div>
+                <div className="text-sky-300 font-semibold">
+                  • Custom High-Volume Autonomous AI Hunt Quota
+                </div>
+                <div className="text-slate-400 text-[11px]">
+                  Tailored for multi-site employers, hospital networks, fleets &amp; RPO teams.
+                </div>
+              </div>
+
+              <ul className="space-y-2 text-xs text-slate-200">
                 <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-                  <span>Custom High-Volume Role Capacity</span>
+                  <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                  <span>Every AI Power Room tool + Dedicated SMS Hunt Number option</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-                  <span>Multi-Location Team &amp; Brand Support</span>
+                  <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                  <span>Multi-brand Company Storefronts &amp; Custom SLA Onboarding</span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
-                  <span>Dedicated Account Setup &amp; Billing</span>
+                  <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                  <span>Volume per-slot discounts &amp; consolidated monthly invoicing</span>
                 </li>
               </ul>
             </div>
@@ -419,142 +462,208 @@ export default function PricingCheckoutClient({
                 setEntSent(false);
                 setEnterpriseOpen(true);
               }}
-              className={uniformButtonClass}
+              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-sky-400/50 text-sky-300 font-bold text-xs transition cursor-pointer"
             >
-              <Send className="w-3.5 h-3.5 text-sky-300" />
-              Contact for Enterprise
+              <Send className="w-3.5 h-3.5" />
+              Request Custom Quote
             </button>
           </div>
         </div>
+
+        {/* 100% Feature Parity Guarantee */}
+        <section className="cobalt-card p-7 rounded-2xl space-y-5">
+          <div>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              <Zap className="w-5 h-5 text-sky-400" />
+              Included on Every Plan Starting at $99/mo (Zero Gated AI Tools)
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Full hiring automation from minute one—upgrade tiers only as you add more simultaneous
+              open positions.
+            </p>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {SHARED_PLAN_FEATURES.map((feat) => (
+              <div
+                key={feat}
+                className="p-3.5 rounded-xl bg-[#050811]/85 border border-blue-500/20 flex items-start gap-2.5 text-xs text-slate-200"
+              >
+                <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                <span>{feat}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Outbound XML Syndication Directory */}
+        <section className="cobalt-card p-7 rounded-2xl space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Globe className="w-5 h-5 text-sky-400" />
+                Automatic Multi-Board Outbound Syndication Feeds
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                Every active job slot syndicates automatically to Google for Jobs and partner XML
+                crawlers.
+              </p>
+            </div>
+            <a
+              href="/sitemap.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs text-sky-300 hover:underline"
+            >
+              Google Sitemap (/sitemap.xml)
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {SYNDICATION_PARTNERS.map((partner) => {
+              const feedHref = `${siteOrigin}/api/feeds/jobs.xml?partner=${partner.param}`;
+              return (
+                <a
+                  key={partner.param}
+                  href={`/api/feeds/jobs.xml?partner=${partner.param}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-3.5 rounded-xl bg-[#050811]/90 border border-blue-500/20 hover:border-sky-400/50 transition block space-y-1"
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold text-white">
+                    <span>{partner.name}</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
+                  </div>
+                  <p className="text-[11px] text-slate-400 truncate">{feedHref}</p>
+                </a>
+              );
+            })}
+          </div>
+        </section>
       </main>
 
-      {/* Custom Enterprise Modal */}
+      {/* Custom Enterprise Quote Modal */}
       {enterpriseOpen && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="cobalt-card-featured max-w-lg w-full rounded-2xl p-6 space-y-5 relative">
             <button
               type="button"
               onClick={() => setEnterpriseOpen(false)}
-              className="absolute top-4 right-4 p-1.5 rounded-lg bg-[#060b19] text-slate-200 hover:text-white cursor-pointer"
+              className="absolute top-4 right-4 p-1.5 rounded-lg bg-slate-900 text-slate-400 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
 
             <div>
               <span className="cobalt-pill text-[11px] font-bold px-2.5 py-1 rounded-full">
-                Enterprise Hiring
+                Direct Executive Desk
               </span>
               <h3 className="text-xl font-extrabold text-white mt-2">
-                Request a Custom Plan
+                Custom Enterprise Hiring Plan
               </h3>
-              <p className="text-xs text-slate-200 mt-1">
-                Share your hiring volume and our team will follow up directly with custom pricing.
+              <p className="text-xs text-slate-300 mt-1">
+                Need 16+ concurrent job slots, higher Autonomous AI Hunt volume, or multi-location
+                company hubs? Tell us your target volume and our team is alerted immediately.
               </p>
             </div>
 
             {entSent ? (
-              <div className="p-5 rounded-xl bg-blue-600/20 border border-sky-400/45 text-white text-sm space-y-3">
-                <div className="flex items-center gap-2 font-bold">
-                  <CheckCircle2 className="w-5 h-5 text-sky-300" />
-                  Request Received
+              <div className="p-5 rounded-xl bg-blue-600/20 border border-sky-400/40 text-sky-200 text-sm space-y-3">
+                <div className="flex items-center gap-2 font-bold text-white">
+                  <CheckCircle2 className="w-5 h-5 text-sky-400" />
+                  Enterprise Quote Request Received!
                 </div>
                 <p className="text-xs text-slate-200">
-                  We have notified our team and will reach out to <strong>{entEmail}</strong>{' '}
-                  shortly.
+                  Our leadership team has been notified immediately and will reach out to{' '}
+                  <strong>{entEmail}</strong> shortly with custom slot pricing.
                 </p>
                 <button
                   type="button"
                   onClick={() => setEnterpriseOpen(false)}
                   className="cobalt-btn px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
                 >
-                  Close
+                  Done
                 </button>
               </div>
             ) : (
               <form onSubmit={handleEnterpriseSubmit} className="space-y-3.5">
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1">
-                      Company Name *
-                    </label>
+                    <label className="block text-xs text-slate-300 mb-1">Company Name *</label>
                     <input
                       type="text"
                       required
                       value={entCompany}
                       onChange={(e) => setEntCompany(e.target.value)}
-                      placeholder="Tri-State Group"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                      placeholder="Tri-State Fleet Group"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1">
-                      Your Name *
-                    </label>
+                    <label className="block text-xs text-slate-300 mb-1">Your Name *</label>
                     <input
                       type="text"
                       required
                       value={entName}
                       onChange={(e) => setEntName(e.target.value)}
                       placeholder="Alex Rivera"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                     />
                   </div>
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1">
-                      Work Email *
-                    </label>
+                    <label className="block text-xs text-slate-300 mb-1">Work Email *</label>
                     <input
                       type="email"
                       required
                       value={entEmail}
                       onChange={(e) => setEntEmail(e.target.value)}
                       placeholder="alex@company.com"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1">
-                      Direct Phone
-                    </label>
+                    <label className="block text-xs text-slate-300 mb-1">Direct Phone</label>
                     <input
                       type="tel"
                       value={entPhone}
                       onChange={(e) => setEntPhone(e.target.value)}
                       placeholder="(732) 555-0199"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-200 mb-1">
-                    Active Open Roles Needed
+                  <label className="block text-xs text-slate-300 mb-1">
+                    Target Monthly Active Job Slots
                   </label>
                   <select
                     value={entSlots}
                     onChange={(e) => setEntSlots(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                   >
-                    <option value="16–30 Active Slots">16–30 Open Roles</option>
-                    <option value="31–75 Active Slots">31–75 Open Roles</option>
-                    <option value="75+ Active Slots">75+ Open Roles</option>
-                    <option value="Multi-Location Organization">Multi-Location Organization</option>
+                    <option value="16–30 Active Job Slots">16–30 Concurrent Open Roles</option>
+                    <option value="31–75 Active Job Slots">31–75 Concurrent Open Roles</option>
+                    <option value="75–200+ Active Job Slots">75–200+ Concurrent Open Roles</option>
+                    <option value="Multi-Client RPO / Staffing">
+                      Multi-Location / Dedicated RPO Partnership
+                    </option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-200 mb-1">
-                    Notes (Optional)
+                  <label className="block text-xs text-slate-300 mb-1">
+                    Hiring Volume &amp; Autonomous Hunt Goals
                   </label>
                   <textarea
                     rows={3}
                     value={entNotes}
                     onChange={(e) => setEntNotes(e.target.value)}
-                    placeholder="Timeline or hiring goals..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                    placeholder="Key roles, locations, or custom integrations needed..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#050811] border border-blue-500/30 text-sm text-white"
                   />
                 </div>
 
@@ -563,12 +672,8 @@ export default function PricingCheckoutClient({
                   disabled={entSending}
                   className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {entSending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
-                  Submit Request
+                  {entSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  Send Custom Enterprise Request
                 </button>
               </form>
             )}
