@@ -3,10 +3,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import {
-  Brain,
   Briefcase,
   Building2,
-  CheckCircle2,
+  ClipboardList,
   ExternalLink,
   Loader2,
   Mail,
@@ -16,11 +15,9 @@ import {
   Send,
   Sparkles,
   Star,
-  Target,
   Trash2,
   Users,
   X,
-  Zap,
 } from 'lucide-react';
 import CompanyBrandEditor, { type CompanyRecord } from '@/components/CompanyBrandEditor';
 import type { InterviewQuestionItem } from '@/lib/ai/engine';
@@ -86,8 +83,6 @@ export default function EmployerPortalClient({
   userId,
   schedulingUrl,
   activeSlots,
-  huntQuota,
-  huntsUsed,
   jobs: initialJobs,
   applications: initialApps,
   reviews: initialReviews,
@@ -105,7 +100,7 @@ export default function EmployerPortalClient({
   huntProspects: HuntProspectRow[];
   company: CompanyRecord | null;
 }) {
-  const [tab, setTab] = useState<'vault' | 'hunt' | 'jobs' | 'brand'>('vault');
+  const [tab, setTab] = useState<'vault' | 'matches' | 'jobs' | 'brand'>('vault');
   const [apps, setApps] = useState(initialApps);
   const [jobs, setJobs] = useState(initialJobs);
   const [prospects, setProspects] = useState(initialProspects);
@@ -119,7 +114,6 @@ export default function EmployerPortalClient({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedApp, setSelectedApp] = useState<ApplicationItem | null>(initialApps[0] || null);
 
-  // Rating & Review Form state
   const currentRev = selectedApp ? reviewMap[selectedApp.id] : undefined;
   const [skillsStars, setSkillsStars] = useState(currentRev?.skills_stars ?? 0);
   const [expStars, setExpStars] = useState(currentRev?.experience_stars ?? 0);
@@ -129,7 +123,7 @@ export default function EmployerPortalClient({
   const [privateNotes, setPrivateNotes] = useState(currentRev?.private_notes || '');
   const [savingReview, setSavingReview] = useState(false);
 
-  // Editable AI Interview Toolkit Drawer
+  // Interview Guide Modal
   const [kitOpen, setKitOpen] = useState(false);
   const [kitLoading, setKitLoading] = useState(false);
   const [kitFocus, setKitFocus] = useState('');
@@ -145,8 +139,7 @@ export default function EmployerPortalClient({
   const [emailBody, setEmailBody] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
 
-  // Hunt Runner
-  const [runningHunt, setRunningHunt] = useState(false);
+  const [refreshingMatches, setRefreshingMatches] = useState(false);
   const [statusToast, setStatusToast] = useState('');
 
   function selectCandidate(app: ApplicationItem) {
@@ -184,7 +177,7 @@ export default function EmployerPortalClient({
       const data = await res.json();
       if (res.ok && data.review) {
         setReviewMap((prev) => ({ ...prev, [selectedApp.id]: data.review }));
-        setStatusToast('Candidate scorecard & review saved to your Vault.');
+        setStatusToast('Candidate rating & review saved.');
       }
     } finally {
       setSavingReview(false);
@@ -240,7 +233,7 @@ export default function EmployerPortalClient({
           recommendation: kitRec,
         }),
       });
-      setStatusToast('Editable AI Interview Toolkit & live scorecard saved.');
+      setStatusToast('Interview guide & scorecard saved.');
     } finally {
       setSavingKit(false);
     }
@@ -252,16 +245,16 @@ export default function EmployerPortalClient({
     if (kind === 'interview') {
       setEmailSubject(`Interview Invitation: ${selectedApp.job_title}`);
       setEmailBody(
-        `Hi ${selectedApp.candidate_name.split(' ')[0]},\n\nThank you for completing your Fast-Track screen for ${selectedApp.job_title}. Your results stood out and we would love to schedule a brief interview.\n\n${
+        `Hi ${selectedApp.candidate_name.split(' ')[0]},\n\nThank you for your interest in ${selectedApp.job_title}. Your background stood out and we would like to schedule a brief interview.\n\n${
           schedulingUrl
-            ? `Pick a time that works best for you here: ${schedulingUrl}`
+            ? `Select a convenient time here: ${schedulingUrl}`
             : 'Reply directly to this email with two times that work well for you over the next few days.'
         }\n\nBest regards,\nHiring Team`
       );
     } else {
       setEmailSubject(`Update on your application for ${selectedApp.job_title}`);
       setEmailBody(
-        `Hi ${selectedApp.candidate_name.split(' ')[0]},\n\nThank you for taking the time to apply and complete our role screen for ${selectedApp.job_title}. While we are moving forward with another candidate whose experience more closely matches this specific opening, we will keep your profile in our Talent Vault for future roles.\n\nBest wishes,\nHiring Team`
+        `Hi ${selectedApp.candidate_name.split(' ')[0]},\n\nThank you for applying for ${selectedApp.job_title}. While we are moving forward with another candidate for this specific opening, we appreciate your time and will keep your profile on file for future opportunities.\n\nBest wishes,\nHiring Team`
       );
     }
     setEmailModalOpen(true);
@@ -287,26 +280,21 @@ export default function EmployerPortalClient({
         emailType === 'interview' ? 'interviewing' : 'archived'
       );
       setEmailModalOpen(false);
-      setStatusToast('Candidate email sent & pipeline stage updated.');
+      setStatusToast('Message sent & candidate stage updated.');
     } finally {
       setSendingEmail(false);
     }
   }
 
-  async function handleRunAutonomousHunt() {
-    setRunningHunt(true);
+  async function handleRefreshMatches() {
+    setRefreshingMatches(true);
     setStatusToast('');
     try {
-      const res = await fetch('/api/hunt/run', { method: 'POST' });
-      const data = await res.json();
-      setStatusToast(
-        `Autonomous Hunt Sweep complete: ${data.discovered ?? 0} new open-to-work signals found, ${
-          data.contacted ?? 0
-        } Fast-Track invites sent.`
-      );
-      window.setTimeout(() => window.location.reload(), 1200);
+      await fetch('/api/hunt/run', { method: 'POST' });
+      setStatusToast('Candidate pipeline refreshed.');
+      window.setTimeout(() => window.location.reload(), 1000);
     } finally {
-      setRunningHunt(false);
+      setRefreshingMatches(false);
     }
   }
 
@@ -326,15 +314,13 @@ export default function EmployerPortalClient({
   return (
     <div className="min-h-screen power-room-bg text-slate-100">
       <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
-        {/* Top Command Header */}
+        {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="cobalt-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold mb-2">
-              <Zap className="w-3.5 h-3.5 text-sky-300" />
-              Electric Cobalt Command • {openJobsCount}/{activeSlots} Active Job Slots • {huntsUsed}/
-              {huntQuota} Autonomous Hunts
+              {openJobsCount} / {activeSlots} Active Job Slots Open
             </div>
-            <h1 className="text-3xl font-extrabold text-white">Employer Hiring Command Center</h1>
+            <h1 className="text-3xl font-extrabold text-white">Employer Workspace</h1>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <Link
@@ -342,37 +328,37 @@ export default function EmployerPortalClient({
               className="cobalt-btn px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
             >
               <Sparkles className="w-4 h-4" />
-              Post Role &amp; Launch Hunt
+              Post a Role
             </Link>
             <Link
               href="/settings/billing"
-              className="px-4 py-2.5 rounded-xl bg-slate-900 border border-blue-500/30 text-xs font-semibold text-slate-200"
+              className="px-4 py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/35 text-xs font-bold text-white"
             >
-              Slots &amp; Saved Cards
+              Plan &amp; Billing
             </Link>
           </div>
         </div>
 
         {statusToast && (
-          <div className="p-3.5 rounded-xl bg-blue-600/20 border border-sky-400/40 text-sky-200 text-xs flex items-center justify-between">
+          <div className="p-3.5 rounded-xl bg-blue-600/25 border border-sky-400/45 text-white text-xs flex items-center justify-between">
             <span>{statusToast}</span>
-            <button type="button" onClick={() => setStatusToast('')} className="text-slate-300">
+            <button
+              type="button"
+              onClick={() => setStatusToast('')}
+              className="text-slate-200 cursor-pointer"
+            >
               ✕
             </button>
           </div>
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-2 border-b border-blue-500/25 pb-3">
+        <div className="flex flex-wrap gap-2 border-b border-blue-400/25 pb-3">
           {[
-            { id: 'vault', label: `Candidate Rating Vault (${apps.length})`, icon: Users },
-            {
-              id: 'hunt',
-              label: `Autonomous AI Hunt (${prospects.length})`,
-              icon: Target,
-            },
-            { id: 'jobs', label: `Active Job Slots (${openJobsCount}/${activeSlots})`, icon: Briefcase },
-            { id: 'brand', label: '10x Company Hub & Logo/Banner', icon: Building2 },
+            { id: 'vault', label: `Shortlist & Reviews (${apps.length})`, icon: Users },
+            { id: 'matches', label: `Matched Pipeline (${prospects.length})`, icon: Sparkles },
+            { id: 'jobs', label: `Active Roles (${openJobsCount}/${activeSlots})`, icon: Briefcase },
+            { id: 'brand', label: 'Company Profile & Media', icon: Building2 },
           ].map((t) => {
             const Icon = t.icon;
             return (
@@ -383,7 +369,7 @@ export default function EmployerPortalClient({
                 className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                   tab === t.id
                     ? 'cobalt-btn'
-                    : 'bg-slate-900/90 border border-blue-500/25 text-slate-300 hover:text-white'
+                    : 'bg-[#0c142c] border border-blue-400/30 text-slate-200 hover:text-white'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -393,39 +379,38 @@ export default function EmployerPortalClient({
           })}
         </div>
 
-        {/* TAB 1: CANDIDATE RATING & REVIEW VAULT */}
+        {/* TAB 1: CANDIDATE SHORTLIST & REVIEW VAULT */}
         {tab === 'vault' && (
           <div className="grid lg:grid-cols-12 gap-6 items-start">
-            {/* Candidate List */}
             <div className="lg:col-span-5 cobalt-card p-5 rounded-2xl space-y-4">
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-3" />
+                  <Search className="w-3.5 h-3.5 text-sky-300 absolute left-3 top-3" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search candidates, roles, or tags..."
-                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#050811] border border-blue-500/30 text-xs text-white"
+                    placeholder="Search name, role, or tag..."
+                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
                   />
                 </div>
                 <select
                   value={stageFilter}
                   onChange={(e) => setStageFilter(e.target.value)}
-                  className="px-2.5 py-2 rounded-xl bg-[#050811] border border-blue-500/30 text-xs text-white"
+                  className="px-2.5 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
                 >
                   <option value="all">All Qualified</option>
                   <option value="new">New</option>
-                  <option value="screened">Screened</option>
+                  <option value="screened">Shortlisted</option>
                   <option value="interviewing">Interviewing</option>
                   <option value="offer">Offer</option>
                   <option value="hired">Hired</option>
-                  <option value="archived">Archived / Below Threshold</option>
+                  <option value="archived">Archived</option>
                 </select>
               </div>
 
               {visibleApps.length === 0 ? (
-                <p className="text-xs text-slate-400 py-6 text-center">
+                <p className="text-xs text-slate-200 py-6 text-center">
                   No candidates in this view yet.
                 </p>
               ) : (
@@ -440,14 +425,14 @@ export default function EmployerPortalClient({
                         onClick={() => selectCandidate(app)}
                         className={`w-full text-left p-4 rounded-xl border transition cursor-pointer space-y-2 ${
                           active
-                            ? 'bg-blue-600/20 border-sky-400 shadow-[0_0_20px_rgba(56,189,248,0.25)]'
-                            : 'bg-[#050811] border-blue-500/20 hover:border-blue-400/45'
+                            ? 'bg-blue-600/25 border-sky-300'
+                            : 'bg-[#060b19] border-blue-400/25 hover:border-blue-300/50'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="font-bold text-sm text-white">{app.candidate_name}</div>
-                            <div className="text-[11px] text-slate-400">{app.job_title}</div>
+                            <div className="text-[11px] text-slate-200">{app.job_title}</div>
                           </div>
                           {rev && rev.overall_rating > 0 && (
                             <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-300">
@@ -459,23 +444,23 @@ export default function EmployerPortalClient({
 
                         <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
                           {app.source_channel === 'autonomous_hunt' && (
-                            <span className="px-2 py-0.5 rounded-full bg-sky-400 text-slate-950">
-                              AI Hunted
+                            <span className="px-2 py-0.5 rounded-full bg-sky-300 text-slate-950">
+                              Priority Match
                             </span>
                           )}
                           {app.match_score !== null && (
-                            <span className="px-2 py-0.5 rounded-full bg-blue-950 border border-blue-500/30 text-sky-200">
+                            <span className="px-2 py-0.5 rounded-full bg-blue-950 border border-blue-400/35 text-sky-100">
                               Fit {app.match_score}%
                             </span>
                           )}
                           {app.knowledge_score !== null && (
-                            <span className="px-2 py-0.5 rounded-full bg-blue-950 border border-blue-500/30 text-sky-300">
-                              Know {app.knowledge_score}%
+                            <span className="px-2 py-0.5 rounded-full bg-blue-950 border border-blue-400/35 text-sky-100">
+                              Readiness {app.knowledge_score}%
                             </span>
                           )}
                           {app.logic_score !== null && (
-                            <span className="px-2 py-0.5 rounded-full bg-blue-950 border border-sky-400/40 text-sky-300">
-                              Logic {app.logic_score}%
+                            <span className="px-2 py-0.5 rounded-full bg-blue-950 border border-sky-300/40 text-sky-100">
+                              Analytical {app.logic_score}%
                             </span>
                           )}
                         </div>
@@ -486,26 +471,21 @@ export default function EmployerPortalClient({
               )}
             </div>
 
-            {/* Candidate Dossier, Scorecard & Interview Kit */}
+            {/* Candidate Dossier & Rating Vault */}
             <div className="lg:col-span-7">
               {!selectedApp ? (
-                <div className="cobalt-card p-10 rounded-2xl text-center text-xs text-slate-400">
-                  Select a candidate on the left to review their AI screening brief, rate &amp; tag
-                  them, or launch a tailored AI Interview Toolkit.
+                <div className="cobalt-card p-10 rounded-2xl text-center text-xs text-slate-200">
+                  Select a candidate on the left to review their profile, record ratings, or open
+                  their interview guide.
                 </div>
               ) : (
                 <div className="cobalt-card-featured p-6 rounded-2xl space-y-6">
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-blue-500/25 pb-4">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-blue-400/25 pb-4">
                     <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-2xl font-extrabold text-white">
-                          {selectedApp.candidate_name}
-                        </h2>
-                        <span className="cobalt-pill text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                          Integrity: {selectedApp.integrity_flag}
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-300 mt-1">
+                      <h2 className="text-2xl font-extrabold text-white">
+                        {selectedApp.candidate_name}
+                      </h2>
+                      <div className="text-xs text-slate-200 mt-1">
                         Role: <strong>{selectedApp.job_title}</strong> •{' '}
                         <a
                           href={`mailto:${selectedApp.candidate_email}`}
@@ -520,51 +500,47 @@ export default function EmployerPortalClient({
                     <select
                       value={selectedApp.pipeline_stage}
                       onChange={(e) => void handleStageChange(selectedApp.id, e.target.value)}
-                      className="px-3 py-2 rounded-xl bg-[#050811] border border-sky-400/45 text-xs font-bold text-sky-300"
+                      className="px-3 py-2 rounded-xl bg-[#060b19] border border-sky-300/45 text-xs font-bold text-white"
                     >
                       <option value="new">Stage: New</option>
-                      <option value="screened">Stage: Screened</option>
+                      <option value="screened">Stage: Shortlisted</option>
                       <option value="interviewing">Stage: Interviewing</option>
                       <option value="offer">Stage: Offer Extended</option>
                       <option value="hired">Stage: Hired</option>
-                      <option value="archived">Stage: Archived / Silver Medalist</option>
+                      <option value="archived">Stage: Archived</option>
                     </select>
                   </div>
 
-                  {/* Quick Actions: AI Interview Toolkit + Invite / Reject */}
                   <div className="flex flex-wrap gap-2.5">
                     <button
                       type="button"
                       onClick={() => void openInterviewToolkit(false)}
                       className="cobalt-btn px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Brain className="w-4 h-4" />
-                      Open Editable AI Interview Toolkit
+                      <ClipboardList className="w-4 h-4" />
+                      Interview Guide &amp; Scorecard
                     </button>
                     <button
                       type="button"
                       onClick={() => prepareStatusEmail('interview')}
-                      className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-sky-400/40 text-xs font-bold text-sky-300 inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#0c142c] border border-sky-300/45 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
                     >
-                      <Mail className="w-3.5 h-3.5" />
+                      <Mail className="w-3.5 h-3.5 text-sky-300" />
                       Invite to Interview
                     </button>
                     <button
                       type="button"
                       onClick={() => prepareStatusEmail('rejection')}
-                      className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-blue-500/25 text-xs text-slate-300 cursor-pointer"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/30 text-xs font-semibold text-slate-200 cursor-pointer"
                     >
                       Send Polite Pass
                     </button>
                   </div>
 
-                  {/* AI Executive Screening Brief */}
                   {Array.isArray(selectedApp.ai_brief) && selectedApp.ai_brief.length > 0 && (
-                    <div className="p-4 rounded-xl bg-[#050811]/90 border border-blue-500/25 space-y-2">
-                      <div className="text-xs font-bold text-sky-300">
-                        AI Executive Screening Dossier
-                      </div>
-                      <ul className="space-y-1 text-xs text-slate-200 list-disc pl-4">
+                    <div className="p-4 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-2">
+                      <div className="text-xs font-bold text-sky-300">Executive Summary</div>
+                      <ul className="space-y-1 text-xs text-slate-100 list-disc pl-4">
                         {selectedApp.ai_brief.map((b, i) => (
                           <li key={i}>{b}</li>
                         ))}
@@ -572,36 +548,35 @@ export default function EmployerPortalClient({
                     </div>
                   )}
 
-                  {/* Resume Excerpt */}
                   {selectedApp.resume_text && (
-                    <div className="p-4 rounded-xl bg-[#050811]/80 border border-blue-500/20 space-y-1.5">
-                      <div className="text-xs font-bold text-slate-300">
-                        Submitted Resume &amp; Experience
+                    <div className="p-4 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-1.5">
+                      <div className="text-xs font-bold text-sky-200">
+                        Experience &amp; Resume Summary
                       </div>
-                      <div className="text-xs text-slate-300 whitespace-pre-line max-h-44 overflow-y-auto">
+                      <div className="text-xs text-slate-100 whitespace-pre-line max-h-44 overflow-y-auto leading-relaxed">
                         {selectedApp.resume_text}
                       </div>
                     </div>
                   )}
 
-                  {/* 4-Dimension Employer Star Scorecard & Private Vault Notes */}
-                  <div className="p-5 rounded-xl bg-[#050811]/90 border border-blue-500/30 space-y-4">
+                  {/* 4-Dimension Rating & Private Notes */}
+                  <div className="p-5 rounded-xl bg-[#060b19] border border-blue-400/30 space-y-4">
                     <div className="text-sm font-extrabold text-white">
-                      Employer Scorecard, Tags &amp; Private Review Vault
+                      Candidate Rating &amp; Private Notes
                     </div>
 
                     <div className="grid sm:grid-cols-2 gap-3 text-xs">
                       {[
-                        { label: 'Role & Technical Skills', val: skillsStars, set: setSkillsStars },
+                        { label: 'Role Skills', val: skillsStars, set: setSkillsStars },
                         { label: 'Experience Fit', val: expStars, set: setExpStars },
-                        { label: 'Logic & Test Mastery', val: screenStars, set: setScreenStars },
-                        { label: 'Communication & Reliability', val: commStars, set: setCommStars },
+                        { label: 'Pre-Screen Results', val: screenStars, set: setScreenStars },
+                        { label: 'Communication', val: commStars, set: setCommStars },
                       ].map((dim) => (
                         <div
                           key={dim.label}
-                          className="p-3 rounded-lg bg-slate-950 border border-blue-500/20 flex items-center justify-between"
+                          className="p-3 rounded-lg bg-[#0c142c] border border-blue-400/25 flex items-center justify-between"
                         >
-                          <span className="text-slate-300">{dim.label}</span>
+                          <span className="text-slate-100 font-medium">{dim.label}</span>
                           <div className="flex items-center gap-1">
                             {[1, 2, 3, 4, 5].map((n) => (
                               <button
@@ -614,7 +589,7 @@ export default function EmployerPortalClient({
                                   className={`w-4 h-4 ${
                                     n <= dim.val
                                       ? 'fill-amber-400 text-amber-400'
-                                      : 'text-slate-600'
+                                      : 'text-slate-500'
                                   }`}
                                 />
                               </button>
@@ -625,28 +600,28 @@ export default function EmployerPortalClient({
                     </div>
 
                     <div>
-                      <label className="block text-xs text-slate-300 mb-1">
-                        Vault Tags (comma-separated: Top Pick, Licensed, Call Next Quarter...)
+                      <label className="block text-xs font-semibold text-slate-200 mb-1">
+                        Tags (comma-separated)
                       </label>
                       <input
                         type="text"
                         value={tagsText}
                         onChange={(e) => setTagsText(e.target.value)}
-                        placeholder="Top Pick, Bilingual, Strong Logic"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-blue-500/30 text-xs text-white"
+                        placeholder="Top Pick, Licensed, Second Round"
+                        className="w-full px-3 py-2 rounded-xl bg-[#0c142c] border border-blue-400/30 text-xs text-white"
                       />
                     </div>
 
                     <div>
-                      <label className="block text-xs text-slate-300 mb-1">
-                        Private Hiring Manager Notes (Never shown to candidate)
+                      <label className="block text-xs font-semibold text-slate-200 mb-1">
+                        Private Notes
                       </label>
                       <textarea
                         rows={3}
                         value={privateNotes}
                         onChange={(e) => setPrivateNotes(e.target.value)}
-                        placeholder=" Compensation expectations, availability date, reference notes..."
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-blue-500/30 text-xs text-white"
+                        placeholder="Availability, compensation notes, team feedback..."
+                        className="w-full px-3 py-2 rounded-xl bg-[#0c142c] border border-blue-400/30 text-xs text-white"
                       />
                     </div>
 
@@ -657,7 +632,7 @@ export default function EmployerPortalClient({
                       className="cobalt-btn px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
                     >
                       {savingReview && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      Save Candidate Rating &amp; Review
+                      Save Rating &amp; Notes
                     </button>
                   </div>
                 </div>
@@ -666,69 +641,56 @@ export default function EmployerPortalClient({
           </div>
         )}
 
-        {/* TAB 2: AUTONOMOUS AI HUNT COMMAND CENTER */}
-        {tab === 'hunt' && (
+        {/* TAB 2: MATCHED PIPELINE (Conceals Scraping/Signal Internals; Clean Outcome View) */}
+        {tab === 'matches' && (
           <div className="space-y-6">
-            <div className="cobalt-card-featured p-6 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="cobalt-card p-6 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <h2 className="text-xl font-extrabold text-white flex items-center gap-2">
-                  <Target className="w-5 h-5 text-sky-400" />
-                  Autonomous AI Candidate Hunt Telemetry
-                </h2>
-                <p className="text-xs text-slate-300 mt-1">
-                  Scans public LinkedIn open-to-work &amp; layoff posts, web portfolios, and
-                  TalentStack&apos;s Vault—auto-screening prospects and escalating those who meet
-                  your thresholds.
+                <h2 className="text-xl font-extrabold text-white">Matched Candidate Pipeline</h2>
+                <p className="text-xs text-slate-200 mt-1">
+                  Track invited candidates and promote qualified matches directly into your
+                  shortlist.
                 </p>
               </div>
               <button
                 type="button"
-                disabled={runningHunt}
-                onClick={() => void handleRunAutonomousHunt()}
+                disabled={refreshingMatches}
+                onClick={() => void handleRefreshMatches()}
                 className="cobalt-btn px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
-                {runningHunt ? (
+                {refreshingMatches ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
                   <RefreshCw className="w-4 h-4" />
                 )}
-                Run Autonomous Hunt Sweep Now
+                Refresh Pipeline
               </button>
             </div>
 
             {prospects.length === 0 ? (
-              <div className="cobalt-card p-8 rounded-2xl text-center text-xs text-slate-300 space-y-2">
-                <p>No hunted leads logged yet.</p>
-                <p className="text-slate-400">
-                  Publish a job with <strong>Full Autonomous Hunt</strong> enabled (and add{' '}
-                  <code>SERPER_API_KEY</code> or <code>EXA_API_KEY</code> in Cloudflare Variables for
-                  live LinkedIn/web signal discovery) then click Run Autonomous Hunt Sweep Now.
-                </p>
+              <div className="cobalt-card p-8 rounded-2xl text-center text-xs text-slate-200">
+                No matched candidates queued yet. Active roles automatically populate this pipeline
+                as matches are identified.
               </div>
             ) : (
               <div className="cobalt-card p-6 rounded-2xl space-y-3">
                 {prospects.map((p) => (
                   <div
                     key={p.id}
-                    className="p-4 rounded-xl bg-[#050811] border border-blue-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-4 rounded-xl bg-[#060b19] border border-blue-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-sm text-white">{p.full_name}</span>
-                        <span className="cobalt-pill text-[10px] font-bold px-2 py-0.5 rounded-full">
-                          {p.signal_label}
-                        </span>
-                        <span className="text-[11px] text-sky-300 font-bold">
-                          Signal Fit: {p.profile_fit_score}%
+                        <span className="cobalt-pill text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                          Alignment: {p.profile_fit_score}%
                         </span>
                       </div>
-                      {p.signal_snippet && (
-                        <p className="text-xs text-slate-400 line-clamp-2">{p.signal_snippet}</p>
-                      )}
+                      {p.headline && <p className="text-xs text-slate-200">{p.headline}</p>}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-900 border border-blue-500/20 text-slate-300">
+                      <span className="text-[11px] px-2.5 py-1 rounded-lg bg-[#0c142c] border border-blue-400/25 text-slate-100 capitalize">
                         {p.outreach_status.replace(/_/g, ' ')}
                       </span>
                       {p.source_url && (
@@ -736,8 +698,8 @@ export default function EmployerPortalClient({
                           href={p.source_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="p-2 rounded-lg bg-slate-900 border border-blue-500/30 text-sky-300"
-                          title="Open Public Signal URL"
+                          className="p-2 rounded-lg bg-[#0c142c] border border-blue-400/35 text-sky-300"
+                          title="View Profile"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
@@ -759,7 +721,7 @@ export default function EmployerPortalClient({
                           }}
                           className="cobalt-btn px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
                         >
-                          Approve &amp; Invite
+                          Send Invite
                         </button>
                       )}
                       {p.outreach_status === 'filtered_below_threshold' && (
@@ -773,9 +735,9 @@ export default function EmployerPortalClient({
                             });
                             window.location.reload();
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 border border-sky-400/40 text-xs text-sky-300 cursor-pointer"
+                          className="px-3 py-1.5 rounded-lg bg-[#0c142c] border border-sky-300/45 text-xs font-semibold text-white cursor-pointer"
                         >
-                          Promote to Vault
+                          Move to Shortlist
                         </button>
                       )}
                     </div>
@@ -786,17 +748,16 @@ export default function EmployerPortalClient({
           </div>
         )}
 
-        {/* TAB 3: ACTIVE JOB SLOTS MANAGER */}
+        {/* TAB 3: ACTIVE JOB SLOTS */}
         {tab === 'jobs' && (
           <div className="cobalt-card p-6 rounded-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-extrabold text-white">
-                  Manage Active Job Slots ({openJobsCount} / {activeSlots} Open)
+                  Active Job Slots ({openJobsCount} / {activeSlots} Open)
                 </h2>
-                <p className="text-xs text-slate-400">
-                  Close any filled role in 1 click to immediately free up an active slot for your
-                  next opening.
+                <p className="text-xs text-slate-200">
+                  Close a filled position anytime to free its slot for a new opening.
                 </p>
               </div>
               <Link
@@ -811,7 +772,7 @@ export default function EmployerPortalClient({
               {jobs.map((j) => (
                 <div
                   key={j.id}
-                  className="p-4 rounded-xl bg-[#050811] border border-blue-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-4 rounded-xl bg-[#060b19] border border-blue-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div>
                     <div className="flex items-center gap-2">
@@ -824,17 +785,14 @@ export default function EmployerPortalClient({
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                           j.status === 'open'
-                            ? 'bg-sky-400/20 text-sky-300 border border-sky-400/40'
-                            : 'bg-slate-800 text-slate-400'
+                            ? 'bg-blue-600/30 text-sky-200 border border-sky-300/40'
+                            : 'bg-slate-800 text-slate-300'
                         }`}
                       >
                         {j.status.toUpperCase()}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-400 mt-0.5">
-                      {j.location} • Hunt: {j.hunt_mode.toUpperCase()} • Logic Test:{' '}
-                      {j.logic_enabled ? 'ON' : 'OFF'}
-                    </div>
+                    <div className="text-xs text-slate-200 mt-0.5">{j.location}</div>
                   </div>
 
                   <button
@@ -859,7 +817,7 @@ export default function EmployerPortalClient({
                         prev.map((x) => (x.id === j.id ? { ...x, status: next } : x))
                       );
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-slate-900 border border-blue-500/30 text-xs font-semibold text-slate-200 cursor-pointer"
+                    className="px-3.5 py-2 rounded-xl bg-[#0c142c] border border-blue-400/35 text-xs font-bold text-white cursor-pointer"
                   >
                     {j.status === 'open' ? 'Close Role & Free Slot' : 'Re-Open Role'}
                   </button>
@@ -869,18 +827,18 @@ export default function EmployerPortalClient({
           </div>
         )}
 
-        {/* TAB 4: 10X COMPANY BRAND HUB & MEDIA UPLOADER */}
+        {/* TAB 4: COMPANY PROFILE & MEDIA */}
         {tab === 'brand' && <CompanyBrandEditor userId={userId} initialCompany={company} />}
       </main>
 
-      {/* EDITABLE AI INTERVIEW TOOLKIT MODAL */}
+      {/* INTERVIEW GUIDE MODAL (100% Electric Cobalt — Zero Green Classes) */}
       {kitOpen && selectedApp && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="cobalt-card-featured max-w-3xl w-full max-h-[90vh] overflow-y-auto rounded-2xl p-6 space-y-5 relative">
             <button
               type="button"
               onClick={() => setKitOpen(false)}
-              className="absolute top-4 right-4 p-1.5 rounded-lg bg-slate-900 text-slate-300 cursor-pointer"
+              className="absolute top-4 right-4 p-1.5 rounded-lg bg-[#060b19] text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -888,44 +846,44 @@ export default function EmployerPortalClient({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pr-8">
               <div>
                 <span className="cobalt-pill text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                  Editable AI Interview Toolkit
+                  Structured Interview Guide
                 </span>
                 <h3 className="text-xl font-extrabold text-white mt-1">
-                  Interview Plan: {selectedApp.candidate_name} ({selectedApp.job_title})
+                  {selectedApp.candidate_name} — {selectedApp.job_title}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => void openInterviewToolkit(true)}
-                className="text-xs text-sky-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                className="text-xs font-bold text-sky-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                Regenerate With AI
+                Refresh Questions
               </button>
             </div>
 
             {kitLoading ? (
               <div className="py-12 flex justify-center">
-                <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+                <Loader2 className="w-6 h-6 animate-spin text-sky-300" />
               </div>
             ) : (
               <>
-                <div className="p-3.5 rounded-xl bg-[#050811] border border-sky-400/35 text-xs text-sky-200">
-                  <strong>Coaching Focus:</strong> {kitFocus}
+                <div className="p-3.5 rounded-xl bg-[#060b19] border border-sky-300/35 text-xs text-slate-100">
+                  <strong>Interview Focus:</strong> {kitFocus}
                 </div>
 
                 <div className="space-y-4">
                   {kitQuestions.map((q, idx) => (
                     <div
                       key={q.id}
-                      className="p-4 rounded-xl bg-[#050811]/90 border border-blue-500/25 space-y-2.5"
+                      className="p-4 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-sky-300 uppercase">
-                          Q{idx + 1} • {q.category.replace('_', ' ')}
+                          Question {idx + 1}
                         </span>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] text-slate-400">Live Score:</span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-200">Score:</span>
                           {[1, 2, 3, 4, 5].map((n) => (
                             <button
                               key={n}
@@ -937,8 +895,8 @@ export default function EmployerPortalClient({
                               }
                               className={`w-6 h-6 rounded text-xs font-bold cursor-pointer ${
                                 q.score === n
-                                  ? 'bg-sky-400 text-slate-950'
-                                  : 'bg-slate-900 text-slate-400'
+                                  ? 'bg-sky-300 text-slate-950'
+                                  : 'bg-[#0c142c] text-slate-200 border border-blue-400/25'
                               }`}
                             >
                               {n}
@@ -949,7 +907,7 @@ export default function EmployerPortalClient({
                             onClick={() =>
                               setKitQuestions((prev) => prev.filter((_, i) => i !== idx))
                             }
-                            className="text-slate-500 hover:text-red-300 ml-1 cursor-pointer"
+                            className="text-slate-300 hover:text-red-300 ml-1 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -966,15 +924,15 @@ export default function EmployerPortalClient({
                             )
                           )
                         }
-                        className="w-full px-3 py-2 rounded-lg bg-slate-950 border border-blue-500/25 text-xs text-white font-semibold"
+                        className="w-full px-3 py-2 rounded-lg bg-[#0c142c] border border-blue-400/30 text-xs text-white font-semibold"
                       />
 
                       <div className="grid sm:grid-cols-2 gap-2 text-[11px]">
-                        <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-200">
+                        <div className="p-2.5 rounded-lg bg-sky-500/15 border border-sky-400/35 text-sky-100">
                           <strong>Strong Signal:</strong> {q.greenFlags}
                         </div>
-                        <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/25 text-red-200">
-                          <strong>Red Flag:</strong> {q.redFlags}
+                        <div className="p-2.5 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-100">
+                          <strong>Watch Out For:</strong> {q.redFlags}
                         </div>
                       </div>
 
@@ -988,8 +946,8 @@ export default function EmployerPortalClient({
                             )
                           )
                         }
-                        placeholder="Type live answer notes during interview..."
-                        className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-slate-200"
+                        placeholder="Record live interview notes..."
+                        className="w-full px-3 py-1.5 rounded-lg bg-[#0c142c] border border-blue-400/25 text-xs text-white"
                       />
                     </div>
                   ))}
@@ -1002,47 +960,49 @@ export default function EmployerPortalClient({
                         {
                           id: `custom_ik_${Date.now()}`,
                           category: 'execution',
-                          prompt: 'Type your custom interview question...',
-                          whyAsk: 'Custom employer verification',
-                          greenFlags: 'Clear ownership and concrete examples',
-                          redFlags: 'Vague or evasive answer',
+                          prompt: 'Enter your custom interview question...',
+                          whyAsk: 'Custom verification',
+                          greenFlags: 'Clear ownership and measurable results',
+                          redFlags: 'Vague or incomplete examples',
                           score: 0,
                           notes: '',
                         },
                       ])
                     }
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-blue-500/30 text-xs text-sky-300 inline-flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-2 rounded-xl bg-[#0c142c] border border-blue-400/35 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Custom Interview Question
+                    <Plus className="w-3.5 h-3.5 text-sky-300" />
+                    Add Question
                   </button>
                 </div>
 
                 <div className="grid sm:grid-cols-3 gap-3 pt-2">
                   <div>
-                    <label className="block text-xs text-slate-300 mb-1">Final Recommendation</label>
+                    <label className="block text-xs font-semibold text-slate-200 mb-1">
+                      Decision
+                    </label>
                     <select
                       value={kitRec}
                       onChange={(e) => setKitRec(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-[#050811] border border-blue-500/30 text-xs text-white"
+                      className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
                     >
-                      <option value="pending">Pending Interview</option>
+                      <option value="pending">Pending</option>
                       <option value="strong_hire">Strong Hire</option>
                       <option value="hire">Hire</option>
-                      <option value="hold">Hold / Backup</option>
+                      <option value="hold">Hold</option>
                       <option value="pass">Pass</option>
                     </select>
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-xs text-slate-300 mb-1">
-                      Overall Debrief Summary
+                    <label className="block text-xs font-semibold text-slate-200 mb-1">
+                      Summary Notes
                     </label>
                     <input
                       type="text"
                       value={kitDebrief}
                       onChange={(e) => setKitDebrief(e.target.value)}
-                      placeholder="Key takeaways, start date, compensation alignment..."
-                      className="w-full px-3 py-2 rounded-xl bg-[#050811] border border-blue-500/30 text-xs text-white"
+                      placeholder="Final takeaways, availability, compensation..."
+                      className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
                     />
                   </div>
                 </div>
@@ -1055,7 +1015,7 @@ export default function EmployerPortalClient({
                     className="cobalt-btn px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {savingKit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Save Interview Kit &amp; Scorecard
+                    Save Guide &amp; Scorecard
                   </button>
                 </div>
               </>
@@ -1074,31 +1034,31 @@ export default function EmployerPortalClient({
             <button
               type="button"
               onClick={() => setEmailModalOpen(false)}
-              className="absolute top-4 right-4 p-1.5 rounded-lg bg-slate-900 text-slate-300 cursor-pointer"
+              className="absolute top-4 right-4 p-1.5 rounded-lg bg-[#060b19] text-slate-200 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
             <h3 className="text-lg font-extrabold text-white">
-              {emailType === 'interview' ? 'Send Interview Invitation' : 'Send Polite Status Update'}
+              {emailType === 'interview' ? 'Send Interview Invitation' : 'Send Status Update'}
             </h3>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Subject</label>
+              <label className="block text-xs font-semibold text-slate-200 mb-1">Subject</label>
               <input
                 type="text"
                 required
                 value={emailSubject}
                 onChange={(e) => setEmailSubject(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#050811] border border-blue-500/30 text-xs text-white"
+                className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-300 mb-1">Editable Email Body</label>
+              <label className="block text-xs font-semibold text-slate-200 mb-1">Message</label>
               <textarea
                 rows={6}
                 required
                 value={emailBody}
                 onChange={(e) => setEmailBody(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#050811] border border-blue-500/30 text-xs text-white"
+                className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
               />
             </div>
             <button
@@ -1106,8 +1066,12 @@ export default function EmployerPortalClient({
               disabled={sendingEmail}
               className="cobalt-btn w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              {sendingEmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-              Send Email Now
+              {sendingEmail ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Send className="w-3.5 h-3.5" />
+              )}
+              Send Email
             </button>
           </form>
         </div>

@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import {
-  Brain,
   Briefcase,
   Building2,
   DollarSign,
@@ -88,10 +87,10 @@ export default async function JobDetailPage({
                   role="img"
                   aria-label={job.company_name}
                   style={{ backgroundImage: `url(${job.company_logo_url})` }}
-                  className="w-14 h-14 rounded-xl bg-cover bg-center border border-blue-500/30 bg-slate-900 shrink-0"
+                  className="w-14 h-14 rounded-xl bg-cover bg-center border border-blue-400/35 bg-slate-900 shrink-0"
                 />
               ) : (
-                <div className="w-14 h-14 rounded-xl bg-blue-950 border border-blue-500/35 flex items-center justify-center font-black text-sky-300 text-lg shrink-0">
+                <div className="w-14 h-14 rounded-xl bg-blue-950 border border-blue-400/35 flex items-center justify-center font-black text-sky-200 text-lg shrink-0">
                   {(job.company_name || 'TS').slice(0, 2).toUpperCase()}
                 </div>
               )}
@@ -108,10 +107,9 @@ export default async function JobDetailPage({
                   ) : (
                     <span className="text-xs font-bold text-sky-300">{job.company_name}</span>
                   )}
-                  {job.logic_enabled && (
-                    <span className="cobalt-pill text-[10px] font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1">
-                      <Brain className="w-3 h-3" />
-                      AI Knowledge + Logic Screen
+                  {!job.is_external && (
+                    <span className="cobalt-pill text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      Direct Shortlist Role
                     </span>
                   )}
                 </div>
@@ -119,19 +117,19 @@ export default async function JobDetailPage({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 text-xs text-slate-300 pt-1">
-              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#050811] border border-blue-500/20">
-                <MapPin className="w-3.5 h-3.5 text-sky-400" />
+            <div className="flex flex-wrap gap-3 text-xs text-slate-100 pt-1">
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#060b19] border border-blue-400/25">
+                <MapPin className="w-3.5 h-3.5 text-sky-300" />
                 {job.location} ({(job.work_mode || 'onsite').toUpperCase()})
               </span>
               {job.salary_range && (
-                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#050811] border border-sky-400/35 text-sky-300 font-bold">
+                <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#060b19] border border-sky-300/40 text-sky-200 font-bold">
                   <DollarSign className="w-3.5 h-3.5" />
                   {job.salary_range}
                 </span>
               )}
-              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#050811] border border-blue-500/20">
-                <Briefcase className="w-3.5 h-3.5 text-sky-400" />
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#060b19] border border-blue-400/25">
+                <Briefcase className="w-3.5 h-3.5 text-sky-300" />
                 {(job.employment_type || 'FULL_TIME').replace('_', ' ')}
               </span>
             </div>
@@ -141,7 +139,7 @@ export default async function JobDetailPage({
                 {job.required_skills.map((skill: string) => (
                   <span
                     key={skill}
-                    className="px-2.5 py-1 rounded-lg bg-blue-950/60 border border-blue-500/25 text-[11px] text-sky-200"
+                    className="px-2.5 py-1 rounded-lg bg-blue-950/70 border border-blue-400/30 text-[11px] text-sky-100"
                   >
                     {skill}
                   </span>
@@ -151,15 +149,15 @@ export default async function JobDetailPage({
           </div>
 
           <div className="cobalt-card p-7 rounded-2xl space-y-4">
-            <h2 className="text-lg font-bold text-white">Role Overview &amp; Expectations</h2>
-            <div className="text-sm text-slate-200 whitespace-pre-line leading-relaxed">
+            <h2 className="text-lg font-bold text-white">Role Overview</h2>
+            <div className="text-sm text-slate-100 whitespace-pre-line leading-relaxed">
               {job.description}
             </div>
             {job.required_license && (
-              <div className="p-3.5 rounded-xl bg-[#050811] border border-sky-400/30 text-xs text-sky-200 flex items-center gap-2">
-                <Shield className="w-4 h-4 text-sky-400 shrink-0" />
+              <div className="p-3.5 rounded-xl bg-[#060b19] border border-sky-300/35 text-xs text-slate-100 flex items-center gap-2">
+                <Shield className="w-4 h-4 text-sky-300 shrink-0" />
                 <span>
-                  <strong>Required License / Certification:</strong> {job.required_license}
+                  <strong>Required Credential:</strong> {job.required_license}
                 </span>
               </div>
             )}
@@ -170,23 +168,22 @@ export default async function JobDetailPage({
           {!isOpen ? (
             <div className="cobalt-card p-6 rounded-2xl space-y-3">
               <h3 className="text-lg font-bold text-white">Position Closed</h3>
-              <p className="text-xs text-slate-300">
-                This opening is no longer accepting new applications. Browse active roles on the
-                TalentStack job feed.
+              <p className="text-xs text-slate-200">
+                This position is no longer accepting applications. Explore active roles on the job
+                board.
               </p>
               <Link
                 href="/#jobs"
                 className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center"
               >
-                Browse Open Jobs
+                Browse Open Roles
               </Link>
             </div>
           ) : job.is_external ? (
             <div className="cobalt-card p-6 rounded-2xl space-y-4">
-              <h3 className="text-lg font-bold text-white">External Partner Listing</h3>
-              <p className="text-xs text-slate-300">
-                This opening is syndicated from {job.company_name}&apos;s career portal. Continue
-                directly to their application page below.
+              <h3 className="text-lg font-bold text-white">Partner Listing</h3>
+              <p className="text-xs text-slate-200">
+                Continue directly to {job.company_name}&apos;s application portal below.
               </p>
               {externalApplyHref ? (
                 <a
@@ -199,8 +196,8 @@ export default async function JobDetailPage({
                   <ExternalLink className="w-4 h-4" />
                 </a>
               ) : (
-                <p className="text-xs text-amber-300">
-                  Direct external application link unavailable for this syndicated listing.
+                <p className="text-xs text-amber-200">
+                  External application link unavailable for this listing.
                 </p>
               )}
             </div>

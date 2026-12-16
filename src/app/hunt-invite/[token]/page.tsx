@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
-import { DollarSign, MapPin, Zap } from 'lucide-react';
+import { DollarSign, MapPin, Sparkles } from 'lucide-react';
 import { getRuntimeEnv } from '@/lib/env';
 import JobApplyAssessmentWidget from '@/components/JobApplyAssessmentWidget';
 
@@ -31,28 +31,27 @@ export default async function HuntFastTrackPage({
       <main className="max-w-4xl mx-auto px-6 py-12 space-y-8">
         <div className="cobalt-card-featured p-7 rounded-2xl space-y-3">
           <div className="cobalt-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold">
-            <Zap className="w-3.5 h-3.5 text-sky-300" />
-            VIP Fast-Track Shortlist Invitation for {prospect.full_name}
+            <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+            Priority Shortlist Invitation for {prospect.full_name}
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
             {job.title} at {job.company_name}
           </h1>
-          <div className="flex flex-wrap gap-3 text-xs text-slate-300">
+          <div className="flex flex-wrap gap-3 text-xs text-slate-200">
             <span className="inline-flex items-center gap-1">
-              <MapPin className="w-3.5 h-3.5 text-sky-400" />
+              <MapPin className="w-3.5 h-3.5 text-sky-300" />
               {job.location}
             </span>
             {job.salary_range && (
-              <span className="inline-flex items-center gap-1 text-sky-300 font-bold">
+              <span className="inline-flex items-center gap-1 text-sky-200 font-bold">
                 <DollarSign className="w-3.5 h-3.5" />
                 {job.salary_range}
               </span>
             )}
           </div>
-          <p className="text-xs text-slate-300 leading-relaxed pt-1">
-            Our AI recruiting engine matched your profile directly to this opening. Confirm your
-            experience below and complete the 3-minute Role &amp; Logic check—passing sends your
-            executive dossier straight to {job.company_name}&apos;s hiring manager.
+          <p className="text-xs text-slate-100 leading-relaxed pt-1">
+            You have been invited to fast-track directly to the hiring team&apos;s shortlist for{' '}
+            {job.title}. Confirm your experience below to complete your priority application.
           </p>
         </div>
 
