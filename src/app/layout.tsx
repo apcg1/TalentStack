@@ -3,9 +3,9 @@ import './globals.css';
 import Navbar from '@/components/Navbar';
 
 export const metadata: Metadata = {
-  title: 'TalentStack — Autonomous AI Hiring & Fast-Track Job Network',
+  title: 'TalentStack — Direct Hiring & Talent Platform',
   description:
-    'Autonomous AI candidate hunting, adaptive Role Knowledge + Applied Logic assessments, 10x branded company hubs, and 3-minute Fast-Track applications.',
+    'Connect directly with pre-vetted candidates and manage your entire hiring pipeline in one streamlined workspace.',
 };
 
 export default function RootLayout({

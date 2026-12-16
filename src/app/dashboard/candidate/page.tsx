@@ -1,71 +1,69 @@
 import { redirect } from 'next/navigation';
-import { createClient } from '@/lib/supabase/server';
-import CandidateDashboardClient, {
-  type CandidateApplicationItem,
-  type CandidateProfileData,
-} from '@/components/CandidateDashboardClient';
+import { createClient as createAdminClient } from '@supabase/supabase-js';
+import { createClient as createServerSupabase } from '@/lib/supabase/server';
+import { getRuntimeEnv } from '@/lib/env';
+import CandidateWorkspaceClient, {
+  type CandidateApplicationRow,
+} from '@/components/CandidateWorkspaceClient';
 
 export const dynamic = 'force-dynamic';
 
-interface CandidateAppQueryRow {
-  id: string;
-  status: string | null;
-  created_at: string;
-  job_id: string;
-  jobs:
-    | { title?: string; company_name?: string; location?: string }
-    | Array<{ title?: string; company_name?: string; location?: string }>
-    | null;
-}
+export default async function CandidateDashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const params = await searchParams;
+  const initialTab = params.tab === 'resume' ? 'resume' : 'applications';
 
-export default async function CandidateDashboardPage() {
-  const supabase = await createClient();
+  const supabaseUser = await createServerSupabase();
   const {
     data: { user },
-  } = await supabase.auth.getUser();
+  } = await supabaseUser.auth.getUser();
 
   if (!user) {
-    redirect('/login');
+    redirect('/login?next=/dashboard/candidate');
   }
 
-  const [{ data: baseProfile }, { data: candidateProfile }] = await Promise.all([
-    supabase.from('profiles').select('full_name, role').eq('id', user.id).maybeSingle(),
-    supabase.from('candidate_profiles').select('*').eq('id', user.id).maybeSingle(),
-  ]);
+  const env = await getRuntimeEnv();
+  const applications: CandidateApplicationRow[] = [];
 
-  let applications: CandidateApplicationItem[] = [];
-  try {
-    const { data: appRows } = await supabase
+  if (env.supabaseUrl && env.supabaseServiceRoleKey) {
+    const admin = createAdminClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
+      auth: { persistSession: false },
+    });
+
+    const filterExpr = user.email
+      ? `candidate_id.eq.${user.id},candidate_email.ilike.${user.email}`
+      : `candidate_id.eq.${user.id}`;
+
+    const { data: rawApps } = await admin
       .from('applications')
-      .select('id, status, created_at, job_id, jobs(title, company_name, location)')
-      .eq('candidate_id', user.id)
-      .order('created_at', { ascending: false });
+      .select('id, job_id, pipeline_stage, screening_status, created_at, jobs(title, company_name, location)')
+      .or(filterExpr)
+      .order('created_at', { ascending: false })
+      .limit(50);
 
-    if (appRows) {
-      applications = (appRows as unknown as CandidateAppQueryRow[]).map((row) => {
-        const jobObj = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
-        return {
-          id: row.id,
-          status: row.status || 'submitted',
-          created_at: row.created_at,
-          job_id: row.job_id,
-          job_title: jobObj?.title || 'Role',
-          company_name: jobObj?.company_name || 'Employer',
-          location: jobObj?.location || '',
-        };
+    for (const row of rawApps || []) {
+      const jobInfo = Array.isArray(row.jobs) ? row.jobs[0] : row.jobs;
+      applications.push({
+        id: String(row.id),
+        jobId: String(row.job_id),
+        jobTitle: jobInfo?.title || 'Open Role',
+        companyName: jobInfo?.company_name || 'Employer',
+        location: jobInfo?.location || 'United States',
+        stage: row.pipeline_stage || 'new',
+        screeningStatus: row.screening_status || 'completed',
+        createdAt: row.created_at,
       });
     }
-  } catch {
-    applications = [];
   }
 
   return (
-    <CandidateDashboardClient
-      userId={user.id}
+    <CandidateWorkspaceClient
       userEmail={user.email || ''}
-      fullName={baseProfile?.full_name || ''}
-      initialProfile={(candidateProfile as CandidateProfileData | null) ?? null}
-      initialApplications={applications}
+      initialTab={initialTab}
+      applications={applications}
     />
   );
 }

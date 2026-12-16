@@ -1,0 +1,485 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import {
+  Briefcase,
+  CheckCircle2,
+  Copy,
+  FileText,
+  Loader2,
+  MapPin,
+  Printer,
+  Sparkles,
+} from 'lucide-react';
+
+export interface CandidateApplicationRow {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  companyName: string;
+  location: string;
+  stage: string;
+  screeningStatus: string;
+  createdAt: string;
+}
+
+interface ResumeStructured {
+  fullName: string;
+  headline: string;
+  email: string;
+  phone: string;
+  location: string;
+  summary: string;
+  skills: string[];
+  experience: Array<{
+    company: string;
+    role: string;
+    dates: string;
+    bullets: string[];
+  }>;
+  education: Array<{
+    school: string;
+    degree: string;
+    year: string;
+  }>;
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  new: 'Application Received',
+  screened: 'Under Employer Review',
+  interviewing: 'Interview Stage',
+  offer: 'Offer Extended',
+  hired: 'Hired',
+  archived: 'Closed',
+};
+
+export default function CandidateWorkspaceClient({
+  userEmail,
+  initialTab,
+  applications,
+}: {
+  userEmail: string;
+  initialTab: 'applications' | 'resume';
+  applications: CandidateApplicationRow[];
+}) {
+  const [tab, setTab] = useState<'applications' | 'resume'>(initialTab);
+
+  // Embedded AI Resume Writer state inside Candidate Workspace
+  const [fullName, setFullName] = useState('');
+  const [targetRole, setTargetRole] = useState('');
+  const [location, setLocation] = useState('New Jersey');
+  const [phone, setPhone] = useState('');
+  const [rawExperience, setRawExperience] = useState('');
+  const [generating, setGenerating] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+
+  const [resumeDoc, setResumeDoc] = useState<ResumeStructured | null>(null);
+  const [plainResumeText, setPlainResumeText] = useState('');
+
+  async function handleBuildResume(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setGenerating(true);
+    setCopied(false);
+
+    try {
+      const res = await fetch('/api/ai-resume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName,
+          targetRole,
+          email: userEmail,
+          phone,
+          location,
+          rawText: rawExperience,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to generate resume.');
+      }
+
+      if (data.resume) {
+        setResumeDoc({
+          fullName: data.resume.fullName || fullName || 'Candidate',
+          headline: data.resume.headline || targetRole || 'Professional',
+          email: data.resume.email || userEmail,
+          phone: data.resume.phone || phone,
+          location: data.resume.location || location,
+          summary: data.resume.summary || '',
+          skills: Array.isArray(data.resume.skills) ? data.resume.skills : [],
+          experience: Array.isArray(data.resume.experience) ? data.resume.experience : [],
+          education: Array.isArray(data.resume.education) ? data.resume.education : [],
+        });
+      }
+      setPlainResumeText(data.resumeText || '');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Resume generation failed.');
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function handleCopyText() {
+    if (!plainResumeText) return;
+    await navigator.clipboard.writeText(plainResumeText);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2500);
+  }
+
+  return (
+    <div className="min-h-screen power-room-bg text-slate-100">
+      <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
+        {/* Workspace Header */}
+        <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-blue-400/25 pb-6">
+          <div>
+            <h1 className="text-3xl font-extrabold text-white">Candidate Workspace</h1>
+            <p className="text-sm text-slate-200 mt-1">
+              Track your active applications and build your ATS-ready resume in one place.
+            </p>
+          </div>
+
+          <Link
+            href="/#jobs"
+            className="cobalt-btn px-4 py-2.5 rounded-xl font-bold text-xs inline-flex items-center gap-2 self-start sm:self-auto"
+          >
+            <Briefcase className="w-4 h-4" />
+            Browse Open Roles
+          </Link>
+        </div>
+
+        {/* Workspace Tabs */}
+        <div className="no-print flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => setTab('applications')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+              tab === 'applications'
+                ? 'cobalt-btn'
+                : 'bg-[#0c142c] border border-blue-400/30 text-slate-200 hover:text-white'
+            }`}
+          >
+            <Briefcase className="w-4 h-4" />
+            My Applications ({applications.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab('resume')}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+              tab === 'resume'
+                ? 'cobalt-btn'
+                : 'bg-[#0c142c] border border-blue-400/30 text-slate-200 hover:text-white'
+            }`}
+          >
+            <FileText className="w-4 h-4" />
+            AI Resume Writer
+          </button>
+        </div>
+
+        {/* TAB 1: APPLICATIONS TRACKER */}
+        {tab === 'applications' && (
+          <section className="cobalt-card p-6 rounded-2xl space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-lg font-extrabold text-white">Submitted Applications</h2>
+              <button
+                type="button"
+                onClick={() => setTab('resume')}
+                className="text-xs font-bold text-sky-300 hover:underline cursor-pointer"
+              >
+                Open AI Resume Writer &rarr;
+              </button>
+            </div>
+
+            {applications.length === 0 ? (
+              <div className="p-10 rounded-xl bg-[#060b19] border border-blue-400/20 text-center space-y-3">
+                <p className="text-sm font-bold text-white">No applications submitted yet.</p>
+                <p className="text-xs text-slate-200">
+                  Prepare your resume in the AI Resume Writer tab, then apply directly to open
+                  positions.
+                </p>
+                <div className="pt-2 flex justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setTab('resume')}
+                    className="cobalt-btn px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Build My Resume
+                  </button>
+                  <Link
+                    href="/#jobs"
+                    className="px-4 py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/35 text-xs font-bold text-white"
+                  >
+                    Explore Jobs
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {applications.map((app) => (
+                  <div
+                    key={app.id}
+                    className="p-4 rounded-xl bg-[#060b19] border border-blue-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <Link
+                        href={`/jobs/${app.jobId}`}
+                        className="text-base font-extrabold text-white hover:text-sky-300 transition"
+                      >
+                        {app.jobTitle}
+                      </Link>
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-200">
+                        <span className="font-semibold text-sky-300">{app.companyName}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="w-3.5 h-3.5 text-sky-300" />
+                          {app.location}
+                        </span>
+                        <span>Applied {new Date(app.createdAt).toLocaleDateString()}</span>
+                      </div>
+                    </div>
+
+                    <span className="cobalt-pill px-3 py-1.5 rounded-full text-xs font-bold self-start sm:self-auto">
+                      {STAGE_LABELS[app.stage] || 'Under Review'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* TAB 2: EMBEDDED AI RESUME WRITER */}
+        {tab === 'resume' && (
+          <div className="grid lg:grid-cols-12 gap-8 items-start">
+            {/* Left Builder Form */}
+            <form
+              onSubmit={handleBuildResume}
+              className="no-print lg:col-span-5 cobalt-card p-6 rounded-2xl space-y-4"
+            >
+              <div>
+                <span className="cobalt-pill text-[11px] font-bold px-2.5 py-1 rounded-full">
+                  Workspace Resume Studio
+                </span>
+                <h2 className="text-xl font-extrabold text-white mt-2">AI Resume Writer</h2>
+                <p className="text-xs text-slate-200 mt-1">
+                  Paste your past roles, skills, or rough notes to generate a clean, executive
+                  resume formatted for immediate applications.
+                </p>
+              </div>
+
+              {error && (
+                <div className="p-3 rounded-xl bg-red-500/15 border border-red-400/40 text-red-100 text-xs">
+                  {error}
+                </div>
+              )}
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Full Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Jordan Taylor"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Target Title *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={targetRole}
+                    onChange={(e) => setTargetRole(e.target.value)}
+                    placeholder="Operations Manager"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    City, State
+                  </label>
+                  <input
+                    type="text"
+                    value={location}
+                    onChange={(e) => setLocation(e.target.value)}
+                    placeholder="Clark, NJ"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">Phone</label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="(732) 555-0144"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-200 mb-1">
+                  Work History, Skills &amp; Achievements *
+                </label>
+                <textarea
+                  rows={6}
+                  required
+                  value={rawExperience}
+                  onChange={(e) => setRawExperience(e.target.value)}
+                  placeholder="Paste your existing resume text, LinkedIn experience, licenses, and accomplishments..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={generating}
+                className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {generating ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                Generate Polished Resume
+              </button>
+            </form>
+
+            {/* Right High-Contrast Printable ATS Resume Sheet */}
+            <div className="lg:col-span-7 space-y-4">
+              {resumeDoc ? (
+                <>
+                  <div className="no-print flex flex-wrap items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText()}
+                      className="px-4 py-2 rounded-xl bg-[#0c142c] border border-blue-400/35 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {copied ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-sky-300" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-sky-300" />
+                      )}
+                      {copied ? 'Copied for Fast-Track Apply!' : 'Copy Resume Text'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="cobalt-btn px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Print / Save PDF
+                    </button>
+                  </div>
+
+                  <div className="resume-paper rounded-2xl p-8 sm:p-10 shadow-2xl space-y-6 border border-slate-300">
+                    <div className="border-b-2 border-slate-900 pb-4">
+                      <h2 className="text-2xl font-extrabold text-slate-950">
+                        {resumeDoc.fullName}
+                      </h2>
+                      <div className="text-sm font-bold text-blue-800 mt-0.5">
+                        {resumeDoc.headline}
+                      </div>
+                      <div className="text-xs text-slate-700 mt-1 flex flex-wrap gap-3">
+                        {resumeDoc.location && <span>{resumeDoc.location}</span>}
+                        {resumeDoc.email && <span>{resumeDoc.email}</span>}
+                        {resumeDoc.phone && <span>{resumeDoc.phone}</span>}
+                      </div>
+                    </div>
+
+                    {resumeDoc.summary && (
+                      <div className="space-y-1.5">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
+                          Executive Summary
+                        </h3>
+                        <p className="text-xs leading-relaxed text-slate-800">
+                          {resumeDoc.summary}
+                        </p>
+                      </div>
+                    )}
+
+                    {resumeDoc.skills.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
+                          Core Competencies
+                        </h3>
+                        <p className="text-xs text-slate-800 font-medium">
+                          {resumeDoc.skills.join(' • ')}
+                        </p>
+                      </div>
+                    )}
+
+                    {resumeDoc.experience.length > 0 && (
+                      <div className="space-y-3">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
+                          Professional Experience
+                        </h3>
+                        {resumeDoc.experience.map((exp, idx) => (
+                          <div key={idx} className="space-y-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <div className="text-xs font-bold text-slate-950">
+                                {exp.role} — {exp.company}
+                              </div>
+                              <div className="text-xs text-slate-600">{exp.dates}</div>
+                            </div>
+                            <ul className="list-disc pl-4 space-y-1 text-xs text-slate-800">
+                              {exp.bullets.map((b, bIdx) => (
+                                <li key={bIdx}>{b}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {resumeDoc.education.length > 0 && (
+                      <div className="space-y-1.5">
+                        <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
+                          Education &amp; Credentials
+                        </h3>
+                        {resumeDoc.education.map((ed, idx) => (
+                          <div key={idx} className="text-xs text-slate-800">
+                            <strong>{ed.degree}</strong> — {ed.school}{' '}
+                            {ed.year ? `(${ed.year})` : ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="cobalt-card p-12 rounded-2xl text-center space-y-3">
+                  <FileText className="w-8 h-8 text-sky-300 mx-auto" />
+                  <div className="text-base font-bold text-white">
+                    Your Formatted Resume Preview Appears Here
+                  </div>
+                  <p className="text-xs text-slate-200 max-w-md mx-auto">
+                    Fill in your target role and experience on the left to generate a print-ready
+                    resume you can copy straight into any application.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

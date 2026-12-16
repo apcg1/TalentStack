@@ -1,25 +1,23 @@
 'use client';
 
-import { useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { ArrowLeft, Briefcase, User, Loader2 } from 'lucide-react';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ArrowRight, Briefcase, CheckCircle2, Loader2, Lock, Mail, User } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
-export default function LoginPage() {
+function LoginFormInner() {
   const router = useRouter();
-  const supabase = createClient();
+  const searchParams = useSearchParams();
+  const nextPath = searchParams.get('next') || '';
 
-  const [mode, setMode] = useState<'signin' | 'signup'>('signup');
-  const [role, setRole] = useState<'employer' | 'candidate'>('employer');
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [accountRole, setAccountRole] = useState<'candidate' | 'employer'>('employer');
   const [fullName, setFullName] = useState('');
-  const [companyName, setCompanyName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -28,52 +26,67 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
+      const supabase = createClient();
+
       if (mode === 'signup') {
-        const { data, error: signUpError } = await supabase.auth.signUp({
-          email,
+        const { data, error: signUpErr } = await supabase.auth.signUp({
+          email: email.trim(),
           password,
           options: {
             data: {
-              role,
-              full_name: fullName,
-              company_name: role === 'employer' ? companyName : null,
+              full_name: fullName.trim(),
+              role: accountRole,
             },
           },
         });
 
-        if (signUpError) throw signUpError;
+        if (signUpErr) throw new Error(signUpErr.message);
 
-        if (data.user && data.session) {
-          await supabase.from('profiles').upsert({
-            id: data.user.id,
-            role,
-            full_name: fullName,
-            company_name: role === 'employer' ? companyName : null,
-          });
-          router.refresh();
-          router.push(role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate');
-        } else {
-          setMessage('Account created! Check your email to confirm your address, then sign in.');
+        if (data.user) {
+          await supabase.from('profiles').upsert(
+            {
+              id: data.user.id,
+              role: accountRole,
+            },
+            { onConflict: 'id' }
+          );
         }
-      } else {
-        const { data, error: signInError } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        });
 
-        if (signInError) throw signInError;
+        if (data.session) {
+          const target =
+            nextPath ||
+            (accountRole === 'employer' ? '/dashboard/employer' : '/dashboard/candidate');
+          router.refresh();
+          router.push(target);
+          return;
+        }
 
-        const { data: profile } = await supabase
+        setMessage('Account created! Check your inbox to confirm your email, then sign in.');
+        setMode('signin');
+        return;
+      }
+
+      const { data, error: signInErr } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (signInErr) throw new Error(signInErr.message);
+
+      let destination = nextPath;
+      if (!destination && data.user) {
+        const { data: prof } = await supabase
           .from('profiles')
           .select('role')
           .eq('id', data.user.id)
-          .single();
+          .maybeSingle();
 
-        router.refresh();
-        router.push(
-          profile?.role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate'
-        );
+        destination =
+          prof?.role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate';
       }
+
+      router.refresh();
+      router.push(destination || '/');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
@@ -82,170 +95,160 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center">
-          <Link
-            href="/"
-            className="flex items-center gap-2 text-sm text-slate-400 hover:text-white"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to TalentStack
-          </Link>
-        </div>
-      </header>
+    <div className="cobalt-card-featured max-w-md w-full rounded-2xl p-8 space-y-6">
+      <div className="text-center space-y-2">
+        <span className="cobalt-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold">
+          <Lock className="w-3.5 h-3.5 text-sky-300" />
+          TalentStack Workspace Access
+        </span>
+        <h1 className="text-2xl font-extrabold text-white">
+          {mode === 'signin' ? 'Sign In to Your Account' : 'Create Your Account'}
+        </h1>
+        <p className="text-xs text-slate-200">
+          {mode === 'signin'
+            ? 'Access your hiring pipeline or candidate workspace.'
+            : 'Choose your workspace type below to get started.'}
+        </p>
+      </div>
 
-      <main className="flex-1 flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-md p-8 rounded-2xl bg-slate-900/60 border border-slate-800">
-          <div className="flex rounded-xl bg-slate-950 p-1 border border-slate-800 mb-6">
-            <button
-              type="button"
-              onClick={() => setMode('signup')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Create Account
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('signin')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition cursor-pointer ${
-                mode === 'signin'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Sign In
-            </button>
+      {/* Mode Switch */}
+      <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#060b19] border border-blue-400/25">
+        <button
+          type="button"
+          onClick={() => {
+            setMode('signin');
+            setError('');
+          }}
+          className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            mode === 'signin' ? 'cobalt-btn' : 'text-slate-200 hover:text-white'
+          }`}
+        >
+          Sign In
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMode('signup');
+            setError('');
+          }}
+          className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+            mode === 'signup' ? 'cobalt-btn' : 'text-slate-200 hover:text-white'
+          }`}
+        >
+          Create Account
+        </button>
+      </div>
+
+      {message && (
+        <div className="p-3.5 rounded-xl bg-blue-600/25 border border-sky-400/45 text-white text-xs flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
+          <span>{message}</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3.5 rounded-xl bg-red-500/15 border border-red-400/40 text-red-100 text-xs">
+          {error}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {mode === 'signup' && (
+          <>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAccountRole('employer')}
+                className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                  accountRole === 'employer'
+                    ? 'bg-blue-600/25 border-sky-400 text-white'
+                    : 'bg-[#060b19] border-blue-400/25 text-slate-200'
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5 text-sky-300" />
+                Employer
+              </button>
+              <button
+                type="button"
+                onClick={() => setAccountRole('candidate')}
+                className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                  accountRole === 'candidate'
+                    ? 'bg-blue-600/25 border-sky-400 text-white'
+                    : 'bg-[#060b19] border-blue-400/25 text-slate-200'
+                }`}
+              >
+                <User className="w-3.5 h-3.5 text-sky-300" />
+                Candidate
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-200 mb-1">Full Name</label>
+              <input
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Jordan Taylor"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+              />
+            </div>
+          </>
+        )}
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-200 mb-1">Email Address</label>
+          <div className="relative">
+            <Mail className="w-4 h-4 text-sky-300 absolute left-3.5 top-3" />
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
+              className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+            />
           </div>
-
-          <h1 className="text-2xl font-bold">
-            {mode === 'signup' ? 'Join TalentStack' : 'Welcome Back'}
-          </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            {mode === 'signup'
-              ? 'Hire faster with AI or match directly with open roles.'
-              : 'Sign in to manage job posts or applications.'}
-          </p>
-
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-            {mode === 'signup' && (
-              <>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setRole('employer')}
-                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                      role === 'employer'
-                        ? 'border-emerald-500 bg-emerald-500/10 text-white'
-                        : 'border-slate-800 bg-slate-950 text-slate-400'
-                    }`}
-                  >
-                    <Briefcase className="w-4 h-4 text-emerald-400 mb-1" />
-                    <div className="text-xs font-semibold">Employer</div>
-                    <div className="text-[11px] text-slate-400">Post &amp; screen</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setRole('candidate')}
-                    className={`p-3 rounded-xl border text-left transition cursor-pointer ${
-                      role === 'candidate'
-                        ? 'border-emerald-500 bg-emerald-500/10 text-white'
-                        : 'border-slate-800 bg-slate-950 text-slate-400'
-                    }`}
-                  >
-                    <User className="w-4 h-4 text-emerald-400 mb-1" />
-                    <div className="text-xs font-semibold">Candidate</div>
-                    <div className="text-[11px] text-slate-400">Apply &amp; match</div>
-                  </button>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    Full Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Alex Rivera"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-                  />
-                </div>
-
-                {role === 'employer' && (
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                      Company Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={companyName}
-                      onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="Acme Logistics"
-                      className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-                    />
-                  </div>
-                )}
-              </>
-            )}
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">Email *</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                Password *
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-4 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            {error && (
-              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
-                {error}
-              </div>
-            )}
-
-            {message && (
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
-                {message}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold text-sm transition cursor-pointer"
-            >
-              {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              {mode === 'signup' ? 'Create Account' : 'Sign In'}
-            </button>
-          </form>
         </div>
-      </main>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-200 mb-1">Password</label>
+          <input
+            type="password"
+            required
+            minLength={6}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="••••••••"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+        >
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+          {mode === 'signin' ? 'Sign In' : 'Create Workspace Account'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <div className="min-h-[calc(100vh-4rem)] power-room-bg flex items-center justify-center px-6 py-12">
+      <Suspense
+        fallback={
+          <div className="cobalt-card p-10 rounded-2xl flex items-center justify-center">
+            <Loader2 className="w-6 h-6 animate-spin text-sky-300" />
+          </div>
+        }
+      >
+        <LoginFormInner />
+      </Suspense>
     </div>
   );
 }
