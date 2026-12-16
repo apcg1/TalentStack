@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   CheckCircle2,
@@ -60,6 +61,7 @@ export default function PostJobStudioClient({
 
   const [generatingCopy, setGeneratingCopy] = useState(false);
   const [generatingTest, setGeneratingTest] = useState(false);
+  const [employerAttested, setEmployerAttested] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState('');
 
@@ -186,6 +188,7 @@ export default function PostJobStudioClient({
           huntMinFit,
           huntMinKnowledge,
           huntMinLogic,
+          employerAttested,
         }),
       });
       const data = await res.json();
@@ -404,7 +407,7 @@ export default function PostJobStudioClient({
               <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/45 text-amber-100 text-xs space-y-1">
                 <div className="font-bold flex items-center gap-1.5">
                   <Shield className="w-4 h-4 text-amber-300" />
-                  Posting Guidance:
+                  Informational Posting Reminder (Not Legal Advice):
                 </div>
                 {complianceWarnings.map((w, i) => (
                   <div key={i}>• {w}</div>
@@ -701,6 +704,27 @@ export default function PostJobStudioClient({
               </div>
             )}
           </section>
+
+          <label className="cobalt-card p-5 rounded-2xl flex items-start gap-3 text-xs text-slate-200 cursor-pointer leading-relaxed">
+            <input
+              type="checkbox"
+              required
+              checked={employerAttested}
+              onChange={(e) => setEmployerAttested(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <strong>Employer Compliance Attestation:</strong> I confirm that this is a bona fide
+              open position, that all role requirements, pay disclosures, and pre-screen questions
+              are job-related and comply with applicable equal-opportunity (EEOC / ADA / NJLAD),
+              pay-transparency, and automated-decision laws, that meaningful human review will be
+              applied to applicants, and that I agree to the TalentStack{' '}
+              <Link href="/terms" target="_blank" className="text-sky-300 font-bold hover:underline">
+                Terms of Service
+              </Link>{' '}
+              (including employer indemnification and non-FCRA obligations). *
+            </span>
+          </label>
 
           <button
             type="submit"

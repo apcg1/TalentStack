@@ -1,41 +1,101 @@
 'use client';
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, Briefcase, CheckCircle2, Loader2, Lock, Mail, User } from 'lucide-react';
+import {
+  ArrowRight,
+  Briefcase,
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  Lock,
+  Mail,
+  User,
+} from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { TERMS_VERSION } from '@/lib/legal/constants';
 
 function LoginFormInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const nextPath = searchParams.get('next') || '';
+  const initialModeParam = searchParams.get('mode');
 
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [mode, setMode] = useState<'signin' | 'signup' | 'forgot'>(
+    initialModeParam === 'forgot'
+      ? 'forgot'
+      : initialModeParam === 'signup'
+        ? 'signup'
+        : 'signin'
+  );
   const [accountRole, setAccountRole] = useState<'candidate' | 'employer'>('employer');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (initialModeParam === 'forgot') setMode('forgot');
+    else if (initialModeParam === 'signup') setMode('signup');
+  }, [initialModeParam]);
+
+  async function handleForgotSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setMessage('');
+    setLoading(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || 'Could not send password reset email.');
+      setMessage(
+        data.message ||
+          'If an account exists for that email address, a password reset link has been sent.'
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Password reset request failed.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setMessage('');
+
+    if (mode === 'signup' && !acceptedTerms) {
+      setError(
+        'Please confirm that you are at least 18 years old and agree to the Terms of Service and Privacy Policy.'
+      );
+      return;
+    }
+
     setLoading(true);
 
     try {
       const supabase = createClient();
 
       if (mode === 'signup') {
+        const acceptedAtIso = new Date().toISOString();
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email: email.trim(),
           password,
           options: {
+            emailRedirectTo: `${window.location.origin}/auth/callback`,
             data: {
               full_name: fullName.trim(),
               role: accountRole,
+              terms_accepted_at: acceptedAtIso,
+              terms_version: TERMS_VERSION,
             },
           },
         });
@@ -43,13 +103,26 @@ function LoginFormInner() {
         if (signUpErr) throw new Error(signUpErr.message);
 
         if (data.user) {
-          await supabase.from('profiles').upsert(
+          const { error: v4Err } = await supabase.from('profiles').upsert(
             {
               id: data.user.id,
               role: accountRole,
+              full_name: fullName.trim() || null,
+              terms_accepted_at: acceptedAtIso,
+              terms_version: TERMS_VERSION,
             },
             { onConflict: 'id' }
           );
+
+          if (v4Err) {
+            await supabase.from('profiles').upsert(
+              {
+                id: data.user.id,
+                role: accountRole,
+              },
+              { onConflict: 'id' }
+            );
+          }
         }
 
         if (data.session) {
@@ -119,49 +192,63 @@ function LoginFormInner() {
     <div className="cobalt-card-featured max-w-md w-full rounded-2xl p-8 space-y-6">
       <div className="text-center space-y-2">
         <span className="cobalt-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold">
-          <Lock className="w-3.5 h-3.5 text-sky-300" />
-          TalentStack Workspace Access
+          {mode === 'forgot' ? (
+            <KeyRound className="w-3.5 h-3.5 text-sky-300" />
+          ) : (
+            <Lock className="w-3.5 h-3.5 text-sky-300" />
+          )}
+          {mode === 'forgot' ? 'Self-Service Password Recovery' : 'TalentStack Workspace Access'}
         </span>
         <h1 className="text-2xl font-extrabold text-white">
-          {mode === 'signin' ? 'Sign In to Your Account' : 'Create Your Account'}
+          {mode === 'signin'
+            ? 'Sign In to Your Account'
+            : mode === 'signup'
+              ? 'Create Your Account'
+              : 'Reset Your Password'}
         </h1>
         <p className="text-xs text-slate-200">
           {mode === 'signin'
             ? 'Access your hiring pipeline, candidate workspace, or admin console.'
-            : 'Choose your workspace type below to get started.'}
+            : mode === 'signup'
+              ? 'Choose your workspace type below to get started.'
+              : 'Enter your registered email address and we will send you a secure reset link.'}
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#060b19] border border-blue-400/25">
-        <button
-          type="button"
-          onClick={() => {
-            setMode('signin');
-            setError('');
-          }}
-          className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-            mode === 'signin' ? 'cobalt-btn' : 'text-slate-200 hover:text-white'
-          }`}
-        >
-          Sign In
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMode('signup');
-            setError('');
-          }}
-          className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-            mode === 'signup' ? 'cobalt-btn' : 'text-slate-200 hover:text-white'
-          }`}
-        >
-          Create Account
-        </button>
-      </div>
+      {mode !== 'forgot' && (
+        <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#060b19] border border-blue-400/25">
+          <button
+            type="button"
+            onClick={() => {
+              setMode('signin');
+              setError('');
+              setMessage('');
+            }}
+            className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              mode === 'signin' ? 'cobalt-btn' : 'text-slate-200 hover:text-white'
+            }`}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('signup');
+              setError('');
+              setMessage('');
+            }}
+            className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+              mode === 'signup' ? 'cobalt-btn' : 'text-slate-200 hover:text-white'
+            }`}
+          >
+            Create Account
+          </button>
+        </div>
+      )}
 
       {message && (
-        <div className="p-3.5 rounded-xl bg-blue-600/25 border border-sky-400/45 text-white text-xs flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
+        <div className="p-3.5 rounded-xl bg-blue-600/25 border border-sky-400/45 text-white text-xs flex items-start gap-2">
+          <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
           <span>{message}</span>
         </div>
       )}
@@ -172,87 +259,187 @@ function LoginFormInner() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {mode === 'signup' && (
-          <>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => setAccountRole('employer')}
-                className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                  accountRole === 'employer'
-                    ? 'bg-blue-600/25 border-sky-400 text-white'
-                    : 'bg-[#060b19] border-blue-400/25 text-slate-200'
-                }`}
-              >
-                <Briefcase className="w-3.5 h-3.5 text-sky-300" />
-                Employer
-              </button>
-              <button
-                type="button"
-                onClick={() => setAccountRole('candidate')}
-                className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
-                  accountRole === 'candidate'
-                    ? 'bg-blue-600/25 border-sky-400 text-white'
-                    : 'bg-[#060b19] border-blue-400/25 text-slate-200'
-                }`}
-              >
-                <User className="w-3.5 h-3.5 text-sky-300" />
-                Candidate
-              </button>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-200 mb-1">Full Name</label>
+      {mode === 'forgot' ? (
+        <form onSubmit={handleForgotSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-200 mb-1">
+              Registered Email Address
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-sky-300 absolute left-3.5 top-3" />
               <input
-                type="text"
+                type="email"
                 required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Jordan Taylor"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@company.com"
+                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
               />
             </div>
-          </>
-        )}
+          </div>
 
-        <div>
-          <label className="block text-xs font-semibold text-slate-200 mb-1">Email Address</label>
-          <div className="relative">
-            <Mail className="w-4 h-4 text-sky-300 absolute left-3.5 top-3" />
+          <button
+            type="submit"
+            disabled={loading}
+            className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mail className="w-4 h-4" />}
+            Send Password Reset Link
+          </button>
+
+          <div className="text-center pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signin');
+                setError('');
+                setMessage('');
+              }}
+              className="text-xs font-bold text-sky-300 hover:underline cursor-pointer"
+            >
+              &larr; Back to Sign In
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {mode === 'signup' && (
+            <>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAccountRole('employer')}
+                  className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    accountRole === 'employer'
+                      ? 'bg-blue-600/25 border-sky-400 text-white'
+                      : 'bg-[#060b19] border-blue-400/25 text-slate-200'
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5 text-sky-300" />
+                  Employer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAccountRole('candidate')}
+                  className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    accountRole === 'candidate'
+                      ? 'bg-blue-600/25 border-sky-400 text-white'
+                      : 'bg-[#060b19] border-blue-400/25 text-slate-200'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 text-sky-300" />
+                  Candidate
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-200 mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Jordan Taylor"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+                />
+              </div>
+            </>
+          )}
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-200 mb-1">Email Address</label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-sky-300 absolute left-3.5 top-3" />
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@company.com"
+                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-slate-200">Password</label>
+              {mode === 'signin' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('forgot');
+                    setError('');
+                    setMessage('');
+                  }}
+                  className="text-xs font-bold text-sky-300 hover:underline cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
             <input
-              type="email"
+              type="password"
               required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@company.com"
-              className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
+              minLength={mode === 'signup' ? 8 : 6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
             />
           </div>
-        </div>
 
-        <div>
-          <label className="block text-xs font-semibold text-slate-200 mb-1">Password</label>
-          <input
-            type="password"
-            required
-            minLength={6}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="••••••••"
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
-          />
-        </div>
+          {mode === 'signup' && (
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#060b19] border border-blue-400/25 text-[11px] text-slate-200 cursor-pointer leading-relaxed">
+              <input
+                type="checkbox"
+                required
+                checked={acceptedTerms}
+                onChange={(e) => setAcceptedTerms(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                I confirm that I am at least 18 years old and agree to the TalentStack{' '}
+                <Link href="/terms" target="_blank" className="text-sky-300 font-bold hover:underline">
+                  Terms of Service
+                </Link>{' '}
+                (including binding arbitration and liability limitations),{' '}
+                <Link href="/privacy" target="_blank" className="text-sky-300 font-bold hover:underline">
+                  Privacy Policy
+                </Link>
+                , and{' '}
+                <Link href="/disclaimer" target="_blank" className="text-sky-300 font-bold hover:underline">
+                  Hiring &amp; Automated Pre-Screen Disclosures
+                </Link>
+                .
+              </span>
+            </label>
+          )}
 
-        <button
-          type="submit"
-          disabled={loading}
-          className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
-        >
-          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-          {mode === 'signin' ? 'Sign In' : 'Create Workspace Account'}
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={loading}
+            className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+            {mode === 'signin' ? 'Sign In' : 'Create Workspace Account'}
+          </button>
+
+          {mode === 'signin' && (
+            <p className="text-[11px] text-center text-slate-300 pt-1">
+              By signing in, you agree to our{' '}
+              <Link href="/terms" className="text-sky-300 hover:underline">
+                Terms
+              </Link>{' '}
+              and{' '}
+              <Link href="/privacy" className="text-sky-300 hover:underline">
+                Privacy Policy
+              </Link>
+              .
+            </p>
+          )}
+        </form>
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import { getRuntimeEnv } from '@/lib/env';
 import type { AssessmentQuestion } from '@/lib/ai/engine';
+import { TERMS_VERSION } from '@/lib/legal/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,12 +38,20 @@ export async function POST(req: Request) {
       huntMinFit?: number;
       huntMinKnowledge?: number;
       huntMinLogic?: number;
+      employerAttested?: boolean;
     };
 
     const title = (body.title || '').trim();
     const companyName = (body.companyName || '').trim();
     const location = (body.location || '').trim();
     const description = (body.description || '').trim();
+
+    if (body.employerAttested !== true) {
+      return NextResponse.json(
+        { error: 'Please check the Employer Compliance Attestation box before publishing.' },
+        { status: 400 }
+      );
+    }
 
     if (!title || !companyName || !location || !description) {
       return NextResponse.json(
@@ -75,9 +84,7 @@ export async function POST(req: Request) {
       ? `${description}\n\nBenefits & Perks:\n${body.benefitsSummary}`
       : description;
 
-    const { data: createdJob, error: jobErr } = await admin
-      .from('jobs')
-      .insert({
+    const baseJobInsert: Record<string, unknown> = {
         employer_id: user.id,
         title,
         company_name: companyName,
@@ -101,9 +108,27 @@ export async function POST(req: Request) {
         hunt_min_logic: body.huntMinLogic ?? 70,
         is_external: false,
         status: 'open',
+      };
+
+    let { data: createdJob, error: jobErr } = await admin
+      .from('jobs')
+      .insert({
+        ...baseJobInsert,
+        employer_attested_at: new Date().toISOString(),
+        terms_version: TERMS_VERSION,
       })
       .select('id')
       .single();
+
+    if (jobErr && (jobErr.message.includes('employer_attested_at') || jobErr.message.includes('terms_version'))) {
+      const retryJob = await admin
+        .from('jobs')
+        .insert(baseJobInsert)
+        .select('id')
+        .single();
+      createdJob = retryJob.data;
+      jobErr = retryJob.error;
+    }
 
     if (jobErr || !createdJob) {
       const msg = jobErr?.message || 'Unable to publish job.';

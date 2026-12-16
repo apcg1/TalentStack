@@ -10,6 +10,7 @@ import {
   Loader2,
   MapPin,
   Printer,
+  KeyRound,
   Sparkles,
 } from 'lucide-react';
 
@@ -143,13 +144,22 @@ export default function CandidateWorkspaceClient({
             </p>
           </div>
 
-          <Link
-            href="/#jobs"
-            className="cobalt-btn px-4 py-2.5 rounded-xl font-bold text-xs inline-flex items-center gap-2 self-start sm:self-auto"
-          >
-            <Briefcase className="w-4 h-4" />
-            Browse Open Roles
-          </Link>
+          <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+            <Link
+              href="/auth/reset-password"
+              className="px-3.5 py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/35 text-white font-bold text-xs inline-flex items-center gap-1.5 hover:border-sky-300 transition"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-sky-300" />
+              Change Password
+            </Link>
+            <Link
+              href="/#jobs"
+              className="cobalt-btn px-4 py-2.5 rounded-xl font-bold text-xs inline-flex items-center gap-2"
+            >
+              <Briefcase className="w-4 h-4" />
+              Browse Open Roles
+            </Link>
+          </div>
         </div>
 
         {/* Workspace Tabs */}
@@ -359,6 +369,12 @@ export default function CandidateWorkspaceClient({
                 )}
                 Generate Polished Resume
               </button>
+
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                <strong>Accuracy Notice:</strong> Generated resume drafts are automated formatting
+                suggestions. Review and verify that all dates, job titles, licenses, and metrics are
+                100% accurate before submitting to any employer.
+              </p>
             </form>
 
             {/* Right High-Contrast Printable ATS Resume Sheet */}

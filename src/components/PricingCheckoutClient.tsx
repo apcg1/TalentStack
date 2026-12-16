@@ -445,6 +445,32 @@ export default function PricingCheckoutClient({
             </button>
           </div>
         </div>
+        {/* ROSCA Auto-Renewal, Cancellation & Intermediary Legal Disclosure */}
+        <div className="cobalt-card p-5 rounded-2xl text-xs text-slate-300 leading-relaxed space-y-1.5">
+          <div className="font-bold text-slate-100">
+            30-Day Recurring Billing, Cancellation &amp; Platform Terms Disclosure
+          </div>
+          <p>
+            By selecting a 30-day plan above, you authorize TalentStack (via Square, Inc.) to
+            charge the displayed plan amount today and automatically every 30 days thereafter to
+            your payment method until you cancel. Cancel auto-renewal anytime before your next
+            billing date in{' '}
+            <Link href="/settings/billing" className="text-sky-300 font-semibold hover:underline">
+              Billing &amp; Preferences
+            </Link>
+            . Activated 30-day cycles are non-refundable once job slots are provisioned, and
+            TalentStack operates strictly as a software platform without guaranteeing specific
+            applicant volume or hires. Full details in our{' '}
+            <Link href="/terms#billing" className="text-sky-300 font-semibold hover:underline">
+              Terms of Service
+            </Link>{' '}
+            and{' '}
+            <Link href="/privacy" className="text-sky-300 font-semibold hover:underline">
+              Privacy Policy
+            </Link>
+            .
+          </p>
+        </div>
       </main>
 
       {/* Custom Enterprise Modal */}

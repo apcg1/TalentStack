@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -41,7 +42,8 @@ export default function JobApplyAssessmentWidget({
   const [candidateName, setCandidateName] = useState(prefillName);
   const [candidateEmail, setCandidateEmail] = useState(prefillEmail);
   const [candidatePhone, setCandidatePhone] = useState(prefillPhone);
-  const [smsOptIn, setSmsOptIn] = useState(true);
+  const [smsOptIn, setSmsOptIn] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [resumeText, setResumeText] = useState('');
 
   const [applicationId, setApplicationId] = useState('');
@@ -92,6 +94,7 @@ export default function JobApplyAssessmentWidget({
           candidateEmail,
           candidatePhone,
           smsOptIn,
+          termsAccepted,
           resumeText,
           inviteToken,
         }),
@@ -262,9 +265,13 @@ export default function JobApplyAssessmentWidget({
         <div className="p-3 rounded-xl bg-[#060b19] border border-blue-400/20 text-[11px] text-slate-200 flex items-start gap-2">
           <Shield className="w-4 h-4 text-sky-300 shrink-0 mt-0.5" />
           <span>
-            Equal Opportunity &amp; Accommodation: Responses are evaluated against job-related
-            criteria defined by {companyName}. If you need a testing accommodation, note it in your
-            response or contact the employer directly.
+            Equal Opportunity, Non-FCRA &amp; ADA Accommodation Notice: Pre-screen responses are
+            assistive job-related indicators reviewed by {companyName} (not an FCRA consumer
+            report). Need a disability accommodation? Note it in any response or see our{' '}
+            <Link href="/disclaimer" target="_blank" className="text-sky-300 underline">
+              Hiring &amp; Pre-Screen Disclaimer
+            </Link>
+            .
           </span>
         </div>
 
@@ -351,7 +358,32 @@ export default function JobApplyAssessmentWidget({
         />
       </div>
 
-      <label className="flex items-start gap-2 text-[11px] text-slate-200 cursor-pointer">
+      <label className="flex items-start gap-2.5 p-3 rounded-xl bg-[#060b19] border border-blue-400/25 text-[11px] text-slate-200 cursor-pointer leading-relaxed">
+        <input
+          type="checkbox"
+          required
+          checked={termsAccepted}
+          onChange={(e) => setTermsAccepted(e.target.checked)}
+          className="mt-0.5"
+        />
+        <span>
+          I certify my application information is truthful and agree to the TalentStack{' '}
+          <Link href="/terms" target="_blank" className="text-sky-300 font-bold hover:underline">
+            Terms of Service
+          </Link>
+          ,{' '}
+          <Link href="/privacy" target="_blank" className="text-sky-300 font-bold hover:underline">
+            Privacy Policy
+          </Link>
+          , and{' '}
+          <Link href="/disclaimer" target="_blank" className="text-sky-300 font-bold hover:underline">
+            Automated Pre-Screen &amp; Non-FCRA Disclosure
+          </Link>{' '}
+          (TalentStack is a software platform, not the hiring employer). *
+        </span>
+      </label>
+
+      <label className="flex items-start gap-2.5 text-[11px] text-slate-300 cursor-pointer leading-relaxed">
         <input
           type="checkbox"
           checked={smsOptIn}
@@ -359,8 +391,10 @@ export default function JobApplyAssessmentWidget({
           className="mt-0.5"
         />
         <span>
-          Send me text updates on my application status and direct role invitations (reply STOP
-          anytime to opt out).
+          <strong>Optional SMS Updates:</strong> I agree to receive automated application status
+          and direct role invitation texts from TalentStack at the mobile number provided. Consent
+          is not required to apply. Msg &amp; data rates may apply; msg frequency varies. Reply
+          STOP to cancel or HELP for help.
         </span>
       </label>
 

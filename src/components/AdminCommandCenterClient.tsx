@@ -850,6 +850,14 @@ export default function AdminCommandCenterClient({
                 )}
                 Enter Admin Command Center
               </button>
+              <div className="text-center pt-1">
+                <Link
+                  href="/login?mode=forgot"
+                  className="text-xs font-bold text-sky-300 hover:underline"
+                >
+                  Forgot your password? Email a reset link &rarr;
+                </Link>
+              </div>
             </form>
           ) : (
             <form onSubmit={handleMasterKeyBootstrap} className="space-y-4">

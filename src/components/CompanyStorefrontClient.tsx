@@ -65,7 +65,8 @@ export default function CompanyStorefrontClient({
   const [poolPhone, setPoolPhone] = useState('');
   const [poolRole, setPoolRole] = useState('');
   const [poolSummary, setPoolSummary] = useState('');
-  const [poolSms, setPoolSms] = useState(true);
+  const [poolSms, setPoolSms] = useState(false);
+  const [poolTerms, setPoolTerms] = useState(false);
   const [poolSending, setPoolSending] = useState(false);
   const [poolDone, setPoolDone] = useState(false);
 
@@ -356,14 +357,37 @@ export default function CompanyStorefrontClient({
                     placeholder="Brief background or credentials..."
                     className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
                   />
-                  <label className="flex items-start gap-2 text-[11px] text-slate-200 cursor-pointer">
+                  <label className="flex items-start gap-2 text-[11px] text-slate-200 cursor-pointer leading-relaxed">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={poolTerms}
+                      onChange={(e) => setPoolTerms(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      I agree to share my profile with {company.name} under the{' '}
+                      <Link href="/terms" target="_blank" className="text-sky-300 underline">
+                        Terms
+                      </Link>{' '}
+                      and{' '}
+                      <Link href="/privacy" target="_blank" className="text-sky-300 underline">
+                        Privacy Policy
+                      </Link>
+                      . *
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer leading-relaxed">
                     <input
                       type="checkbox"
                       checked={poolSms}
                       onChange={(e) => setPoolSms(e.target.checked)}
                       className="mt-0.5"
                     />
-                    <span>Notify me by text when matching roles open (reply STOP anytime).</span>
+                    <span>
+                      Optional: Text me when matching roles open at {company.name} (consent not
+                      required; msg/data rates may apply; reply STOP anytime).
+                    </span>
                   </label>
                   <button
                     type="submit"

@@ -9,6 +9,7 @@ import {
   DollarSign,
   Loader2,
   RefreshCw,
+  KeyRound,
   Sparkles,
 } from 'lucide-react';
 import type { SubscriptionPlanKey } from '@/lib/billing/plans';
@@ -322,7 +323,14 @@ export default function BillingSettingsPage() {
               receipts.
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href="/auth/reset-password"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/35 text-white font-bold text-xs hover:border-sky-300 transition"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-sky-300" />
+              Change Password
+            </Link>
             <Link
               href="/pricing"
               className="cobalt-btn inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs"
@@ -554,7 +562,15 @@ export default function BillingSettingsPage() {
                     />
                     <span>
                       I authorize TalentStack to store this card on file with Square and charge my
-                      selected 30-day recurring plan until canceled.
+                      selected 30-day recurring plan until canceled in accordance with the{' '}
+                      <Link href="/terms#billing" target="_blank" className="text-sky-300 underline">
+                        Terms of Service
+                      </Link>{' '}
+                      and{' '}
+                      <Link href="/privacy" target="_blank" className="text-sky-300 underline">
+                        Privacy Policy
+                      </Link>
+                      .
                     </span>
                   </label>
 

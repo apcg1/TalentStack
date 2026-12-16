@@ -15,8 +15,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
     { url: `${baseUrl}/`, changeFrequency: 'hourly', priority: 1.0 },
     { url: `${baseUrl}/pricing`, changeFrequency: 'weekly', priority: 0.9 },
-    { url: `${baseUrl}/resume-builder`, changeFrequency: 'weekly', priority: 0.85 },
-    { url: `${baseUrl}/post-job`, changeFrequency: 'weekly', priority: 0.8 },
+    { url: `${baseUrl}/post-job`, changeFrequency: 'weekly', priority: 0.85 },
+    { url: `${baseUrl}/login`, changeFrequency: 'monthly', priority: 0.7 },
+    { url: `${baseUrl}/forgot-password`, changeFrequency: 'monthly', priority: 0.5 },
+    { url: `${baseUrl}/terms`, changeFrequency: 'monthly', priority: 0.6 },
+    { url: `${baseUrl}/privacy`, changeFrequency: 'monthly', priority: 0.6 },
+    { url: `${baseUrl}/disclaimer`, changeFrequency: 'monthly', priority: 0.6 },
   ];
 
   if (!env.supabaseUrl || !env.supabasePublishableKey) return entries;

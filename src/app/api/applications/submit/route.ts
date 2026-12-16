@@ -5,6 +5,7 @@ import { getRuntimeEnv } from '@/lib/env';
 import { scoreResumeAgainstJob, type AssessmentQuestion } from '@/lib/ai/engine';
 import { buildApplicantDossierEmail, sendTransactionalEmail } from '@/lib/email/resend';
 import { signAssessmentToken } from '@/lib/security/tokens';
+import { TERMS_VERSION } from '@/lib/legal/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,7 @@ export async function POST(req: Request) {
       candidateEmail?: string;
       candidatePhone?: string;
       smsOptIn?: boolean;
+      termsAccepted?: boolean;
       resumeText?: string;
       resumeUrl?: string;
       inviteToken?: string;
@@ -25,6 +27,13 @@ export async function POST(req: Request) {
     const candidateName = (body.candidateName || '').trim();
     const candidateEmail = (body.candidateEmail || '').trim().toLowerCase();
     const resumeText = (body.resumeText || '').trim();
+
+    if (body.termsAccepted !== true) {
+      return NextResponse.json(
+        { error: 'Please accept the Terms of Service, Privacy Policy, and Pre-Screen Disclosure to apply.' },
+        { status: 400 }
+      );
+    }
 
     if (!jobId || !candidateName || !candidateEmail.includes('@') || resumeText.length < 20) {
       return NextResponse.json(
@@ -136,30 +145,46 @@ export async function POST(req: Request) {
     );
     const requiresAssessment = job.assessment_enabled !== false && rawQuestions.length > 0;
 
-    const { data: appRow, error: appErr } = await admin
+    const baseAppPayload: Record<string, unknown> = {
+      job_id: jobId,
+      candidate_id: userId,
+      candidate_name: candidateName,
+      candidate_email: candidateEmail,
+      candidate_phone: (body.candidatePhone || '').trim() || null,
+      resume_text: resumeText,
+      resume_url: body.resumeUrl || null,
+      match_score: aiFit.matchScore,
+      combined_score: aiFit.matchScore,
+      ai_brief: aiFit.brief,
+      screening_status: requiresAssessment ? 'pending' : 'skipped',
+      pipeline_stage: requiresAssessment ? 'new' : 'screened',
+      source_channel: sourceChannel,
+      hunt_prospect_id: huntProspectId,
+      meets_employer_standards:
+        sourceChannel === 'autonomous_hunt'
+          ? aiFit.matchScore >= (job.hunt_min_fit ?? 75)
+          : true,
+    };
+
+    let { data: appRow, error: appErr } = await admin
       .from('applications')
       .insert({
-        job_id: jobId,
-        candidate_id: userId,
-        candidate_name: candidateName,
-        candidate_email: candidateEmail,
-        candidate_phone: (body.candidatePhone || '').trim() || null,
-        resume_text: resumeText,
-        resume_url: body.resumeUrl || null,
-        match_score: aiFit.matchScore,
-        combined_score: aiFit.matchScore,
-        ai_brief: aiFit.brief,
-        screening_status: requiresAssessment ? 'pending' : 'skipped',
-        pipeline_stage: requiresAssessment ? 'new' : 'screened',
-        source_channel: sourceChannel,
-        hunt_prospect_id: huntProspectId,
-        meets_employer_standards:
-          sourceChannel === 'autonomous_hunt'
-            ? aiFit.matchScore >= (job.hunt_min_fit ?? 75)
-            : true,
+        ...baseAppPayload,
+        terms_accepted_at: new Date().toISOString(),
+        terms_version: TERMS_VERSION,
       })
       .select('id')
       .single();
+
+    if (appErr && appErr.message.includes('terms_')) {
+      const retry = await admin
+        .from('applications')
+        .insert(baseAppPayload)
+        .select('id')
+        .single();
+      appRow = retry.data;
+      appErr = retry.error;
+    }
 
     if (appErr || !appRow) {
       return NextResponse.json(

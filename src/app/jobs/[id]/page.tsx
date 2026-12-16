@@ -161,6 +161,15 @@ export default async function JobDetailPage({
                 </span>
               </div>
             )}
+            <div className="pt-3 border-t border-blue-400/15 text-[11px] text-slate-300 leading-relaxed">
+              <strong>Platform &amp; Safety Notice:</strong> TalentStack is an independent software
+              venue and is not the hiring employer. Never pay an application fee or share SSNs or
+              bank credentials during an online application. Review our{' '}
+              <Link href="/disclaimer" className="text-sky-300 hover:underline">
+                Hiring, Pre-Screen &amp; FCRA Disclaimer
+              </Link>
+              .
+            </div>
           </div>
         </div>
 

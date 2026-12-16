@@ -42,11 +42,18 @@ export async function POST(req: Request) {
       auth: { persistSession: false },
     });
 
-    const { data: existingSub } = await admin
+    const { data: existingSub, error: existingSubErr } = await admin
       .from('assessment_submissions')
       .select('id')
       .eq('application_id', applicationId)
       .maybeSingle();
+
+    if (existingSubErr) {
+      return NextResponse.json(
+        { error: `Failed checking existing assessment submission: ${existingSubErr.message}` },
+        { status: 500 }
+      );
+    }
 
     if (existingSub) {
       return NextResponse.json(
@@ -55,7 +62,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { data: app } = await admin
+    const { data: app, error: claimErr } = await admin
       .from('applications')
       .update({ screening_status: 'grading' })
       .eq('id', applicationId)
@@ -65,12 +72,26 @@ export async function POST(req: Request) {
       )
       .maybeSingle();
 
+    if (claimErr) {
+      return NextResponse.json(
+        { error: `Failed locking application for grading: ${claimErr.message}` },
+        { status: 500 }
+      );
+    }
+
     if (!app) {
-      const { data: checkApp } = await admin
+      const { data: checkApp, error: checkErr } = await admin
         .from('applications')
         .select('id, screening_status')
         .eq('id', applicationId)
         .maybeSingle();
+
+      if (checkErr) {
+        return NextResponse.json(
+          { error: `Failed verifying application status: ${checkErr.message}` },
+          { status: 500 }
+        );
+      }
 
       if (!checkApp) {
         return NextResponse.json({ error: 'Application not found.' }, { status: 404 });
@@ -205,26 +226,33 @@ export async function POST(req: Request) {
       const meetsStandards =
         app.source_channel === 'autonomous_hunt' ? meetsFit && meetsKn && meetsLg : true;
 
-      const { error: insertSubErr } = await admin.from('assessment_submissions').insert({
-        application_id: applicationId,
-        job_id: app.job_id,
-        answers: body.answers,
-        graded_breakdown: gradedBreakdown,
-        knowledge_score: knowledgeScore,
-        logic_score: logicScore,
-        total_score: totalScore,
-        passed,
-        completion_seconds: completionSeconds,
-        paste_count: pasteCount,
-        tab_switches: tabSwitches,
-        integrity_flag: integrityFlag,
-      });
+      const { data: insertedSub, error: insertSubErr } = await admin
+        .from('assessment_submissions')
+        .insert({
+          application_id: applicationId,
+          job_id: app.job_id,
+          answers: body.answers,
+          graded_breakdown: gradedBreakdown,
+          knowledge_score: knowledgeScore,
+          logic_score: logicScore,
+          total_score: totalScore,
+          passed,
+          completion_seconds: completionSeconds,
+          paste_count: pasteCount,
+          tab_switches: tabSwitches,
+          integrity_flag: integrityFlag,
+        })
+        .select('id')
+        .single();
 
-      if (insertSubErr) {
-        return NextResponse.json({ error: 'Assessment already recorded.' }, { status: 409 });
+      if (insertSubErr || !insertedSub) {
+        return NextResponse.json(
+          { error: insertSubErr?.message || 'Assessment already recorded.' },
+          { status: 409 }
+        );
       }
 
-      await admin
+      const { data: updatedApp, error: appUpdateErr } = await admin
         .from('applications')
         .update({
           knowledge_score: knowledgeScore,
@@ -238,10 +266,20 @@ export async function POST(req: Request) {
           tab_switches: tabSwitches,
           meets_employer_standards: meetsStandards,
         })
-        .eq('id', applicationId);
+        .eq('id', applicationId)
+        .select('id')
+        .maybeSingle();
+
+      if (appUpdateErr || !updatedApp) {
+        // Roll back submission row so inner catch resets screening_status back to 'pending' for clean retry
+        await admin.from('assessment_submissions').delete().eq('id', insertedSub.id);
+        throw new Error(
+          `Failed updating application scores: ${appUpdateErr?.message || 'Application row not updated.'}`
+        );
+      }
 
       if (app.hunt_prospect_id) {
-        await admin
+        const { data: updatedProspect, error: prospectUpdateErr } = await admin
           .from('hunt_prospects')
           .update({
             knowledge_score: knowledgeScore,
@@ -250,7 +288,23 @@ export async function POST(req: Request) {
             screened_at: new Date().toISOString(),
             outreach_status: meetsStandards ? 'qualified' : 'filtered_below_threshold',
           })
-          .eq('id', app.hunt_prospect_id);
+          .eq('id', app.hunt_prospect_id)
+          .select('id')
+          .maybeSingle();
+
+        if (prospectUpdateErr || !updatedProspect) {
+          // Roll back submission + application state so prospect state never diverges silently
+          await admin.from('assessment_submissions').delete().eq('id', insertedSub.id);
+          await admin
+            .from('applications')
+            .update({ screening_status: 'pending', pipeline_stage: 'new' })
+            .eq('id', applicationId);
+          throw new Error(
+            `Failed updating prospect record: ${
+              prospectUpdateErr?.message || 'Prospect row not updated.'
+            }`
+          );
+        }
       }
 
       if (meetsStandards && job.employer_id) {

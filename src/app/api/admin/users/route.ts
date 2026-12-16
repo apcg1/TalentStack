@@ -375,7 +375,10 @@ export async function POST(req: Request) {
         );
       }
 
-      const actionLink = linkData.properties.action_link;
+      const hashedToken = linkData.properties.hashed_token;
+      const actionLink = hashedToken
+        ? `${ctx.env.siteUrl}/auth/reset-password?token_hash=${encodeURIComponent(hashedToken)}&type=recovery`
+        : linkData.properties.action_link;
       let emailed = false;
       let emailError: string | undefined;
 
