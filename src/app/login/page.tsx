@@ -75,14 +75,35 @@ function LoginFormInner() {
 
       let destination = nextPath;
       if (!destination && data.user) {
-        const { data: prof } = await supabase
-          .from('profiles')
-          .select('role')
-          .eq('id', data.user.id)
-          .maybeSingle();
+        try {
+          const meRes = await fetch('/api/admin/me', { cache: 'no-store' });
+          if (meRes.ok) {
+            const meData = (await meRes.json()) as {
+              isAdmin?: boolean;
+              role?: string | null;
+            };
+            if (meData.isAdmin || meData.role === 'admin') {
+              destination = '/admin';
+            } else if (meData.role === 'employer') {
+              destination = '/dashboard/employer';
+            } else {
+              destination = '/dashboard/candidate';
+            }
+          }
+        } catch {
+          const { data: prof } = await supabase
+            .from('profiles')
+            .select('role')
+            .eq('id', data.user.id)
+            .maybeSingle();
 
-        destination =
-          prof?.role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate';
+          destination =
+            prof?.role === 'admin'
+              ? '/admin'
+              : prof?.role === 'employer'
+                ? '/dashboard/employer'
+                : '/dashboard/candidate';
+        }
       }
 
       router.refresh();
@@ -106,12 +127,11 @@ function LoginFormInner() {
         </h1>
         <p className="text-xs text-slate-200">
           {mode === 'signin'
-            ? 'Access your hiring pipeline or candidate workspace.'
+            ? 'Access your hiring pipeline, candidate workspace, or admin console.'
             : 'Choose your workspace type below to get started.'}
         </p>
       </div>
 
-      {/* Mode Switch */}
       <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#060b19] border border-blue-400/25">
         <button
           type="button"

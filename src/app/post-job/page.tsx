@@ -1,46 +1,51 @@
 import { redirect } from 'next/navigation';
-import { createClient as createAdminClient } from '@supabase/supabase-js';
-import { createClient as createServerSupabase } from '@/lib/supabase/server';
-import { getRuntimeEnv } from '@/lib/env';
+import { getSessionAdminContext } from '@/lib/security/admin';
 import PostJobStudioClient from '@/components/PostJobStudioClient';
 
 export const dynamic = 'force-dynamic';
 
 export default async function PostJobPage() {
-  const supabaseUser = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabaseUser.auth.getUser();
+  const ctx = await getSessionAdminContext();
 
-  if (!user) {
+  if (!ctx.isAuthenticated || !ctx.userId) {
     redirect('/login?next=/post-job');
   }
 
-  const env = await getRuntimeEnv();
-  const admin = createAdminClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
-    auth: { persistSession: false },
-  });
+  if (!ctx.adminDb) {
+    redirect('/pricing?reason=subscription_required');
+  }
 
   const [{ data: profile }, { count: openJobsCount }, { data: company }] = await Promise.all([
-    admin
+    ctx.adminDb
       .from('profiles')
       .select(
         'job_credits, subscription_tier, subscription_status, active_job_slots, current_period_end, grace_period_until'
       )
-      .eq('id', user.id)
+      .eq('id', ctx.userId)
       .maybeSingle(),
-    admin
+    ctx.adminDb
       .from('jobs')
       .select('id', { count: 'exact', head: true })
-      .eq('employer_id', user.id)
+      .eq('employer_id', ctx.userId)
       .eq('is_external', false)
       .eq('status', 'open'),
-    admin
+    ctx.adminDb
       .from('companies')
       .select('name, hq_location')
-      .eq('owner_id', user.id)
+      .eq('owner_id', ctx.userId)
       .maybeSingle(),
   ]);
+
+  if (ctx.isAdmin) {
+    return (
+      <PostJobStudioClient
+        defaultCompanyName={company?.name || 'TalentStack Enterprise'}
+        defaultLocation={company?.hq_location || 'Clark, NJ'}
+        slotsRemaining={Math.max(10, (profile?.active_job_slots ?? 99) - (openJobsCount ?? 0))}
+        subscriptionTier="enterprise"
+      />
+    );
+  }
 
   const now = Date.now();
   const slots = profile?.active_job_slots ?? 0;
@@ -58,7 +63,6 @@ export default async function PostJobPage() {
   const hasValidSub = slots > 0 && (periodValid || graceValid);
   const used = openJobsCount ?? 0;
 
-  // HARD REDIRECT TO /pricing WHEN EMPLOYER HAS NO ACTIVE PLAN OR ZERO AVAILABLE SLOTS
   if (!hasValidSub && legacyCredits <= 0) {
     redirect('/pricing?reason=subscription_required');
   }

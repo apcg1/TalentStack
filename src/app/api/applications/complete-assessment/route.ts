@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { getRuntimeEnv } from '@/lib/env';
 import { gradeShortAnswer, type AssessmentQuestion } from '@/lib/ai/engine';
+import { loadActiveAiContext } from '@/lib/ai/config';
 import { buildApplicantDossierEmail, sendTransactionalEmail } from '@/lib/email/resend';
 import { verifyAssessmentToken } from '@/lib/security/tokens';
 
@@ -41,7 +42,6 @@ export async function POST(req: Request) {
       auth: { persistSession: false },
     });
 
-    // Reject if a submission already exists
     const { data: existingSub } = await admin
       .from('assessment_submissions')
       .select('id')
@@ -55,7 +55,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // Atomically claim the pending application to prevent concurrent replay
     const { data: app } = await admin
       .from('applications')
       .update({ screening_status: 'grading' })
@@ -83,7 +82,7 @@ export async function POST(req: Request) {
     }
 
     try {
-      const [{ data: job }, { data: assessment }] = await Promise.all([
+      const [{ data: job }, { data: assessment }, aiCtx] = await Promise.all([
         admin
           .from('jobs')
           .select(
@@ -96,6 +95,7 @@ export async function POST(req: Request) {
           .select('questions, passing_score, logic_enabled')
           .eq('job_id', app.job_id)
           .maybeSingle(),
+        loadActiveAiContext(env),
       ]);
 
       if (!job || !assessment) {
@@ -125,11 +125,15 @@ export async function POST(req: Request) {
         let feedback = '';
 
         if (q.type === 'short_answer') {
-          const graded = await gradeShortAnswer(env, {
-            prompt: q.prompt,
-            rubric: q.rubric,
-            answer: submitted?.textAnswer || '',
-          });
+          const graded = await gradeShortAnswer(
+            env,
+            {
+              prompt: q.prompt,
+              rubric: q.rubric,
+              answer: submitted?.textAnswer || '',
+            },
+            aiCtx
+          );
           itemScore = graded.score;
           feedback = graded.feedback;
         } else {
@@ -162,7 +166,8 @@ export async function POST(req: Request) {
       const logicScore = logicScores.length > 0 ? avg(logicScores) : null;
       const allScores = [...knowledgeScores, ...logicScores];
       const totalScore = avg(allScores);
-      const passed = totalScore >= (assessment.passing_score ?? 70);
+      const passed =
+        totalScore >= (assessment.passing_score ?? aiCtx.config.defaultPassingScore ?? 70);
 
       const completionSeconds = Math.max(5, Math.round(body.completionSeconds || 120));
       const pasteCount = Math.max(0, Math.round(body.pasteCount || 0));
@@ -178,10 +183,20 @@ export async function POST(req: Request) {
       }
 
       const matchScore = app.match_score ?? 75;
-      const combinedScore =
-        logicScore !== null
-          ? Math.round(matchScore * 0.4 + knowledgeScore * 0.35 + logicScore * 0.25)
-          : Math.round(matchScore * 0.5 + knowledgeScore * 0.5);
+      const wFit = aiCtx.config.weightFit || 40;
+      const wKn = aiCtx.config.weightKnowledge || 35;
+      const wLg = aiCtx.config.weightLogic || 25;
+
+      let combinedScore: number;
+      if (logicScore !== null) {
+        const totalWeight = Math.max(1, wFit + wKn + wLg);
+        combinedScore = Math.round(
+          (matchScore * wFit + knowledgeScore * wKn + logicScore * wLg) / totalWeight
+        );
+      } else {
+        const twoWayWeight = Math.max(1, wFit + wKn);
+        combinedScore = Math.round((matchScore * wFit + knowledgeScore * wKn) / twoWayWeight);
+      }
 
       const meetsFit = matchScore >= (job.hunt_min_fit ?? 75);
       const meetsKn = knowledgeScore >= (job.hunt_min_knowledge ?? 70);
@@ -206,10 +221,7 @@ export async function POST(req: Request) {
       });
 
       if (insertSubErr) {
-        return NextResponse.json(
-          { error: 'Assessment already recorded.' },
-          { status: 409 }
-        );
+        return NextResponse.json({ error: 'Assessment already recorded.' }, { status: 409 });
       }
 
       await admin
@@ -266,7 +278,7 @@ export async function POST(req: Request) {
             replyTo: app.candidate_email || undefined,
             subject:
               app.source_channel === 'autonomous_hunt'
-                ? `[AI HUNT QUALIFIED • ${combinedScore}%] ${app.candidate_name} passed your thresholds for ${job.title}`
+                ? `[Priority Shortlist Match • ${combinedScore}%] ${app.candidate_name} qualified for ${job.title}`
                 : `[New Screened Applicant • ${combinedScore}%] ${app.candidate_name} for ${job.title}`,
             html: buildApplicantDossierEmail({
               candidateName: app.candidate_name || 'Candidate',

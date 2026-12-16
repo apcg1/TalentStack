@@ -9,6 +9,7 @@ import {
   CreditCard,
   DollarSign,
   LogOut,
+  ShieldCheck,
   Sparkles,
   User,
   X,
@@ -21,7 +22,8 @@ export default function Navbar() {
   const router = useRouter();
 
   const [isSignedIn, setIsSignedIn] = useState(false);
-  const [role, setRole] = useState<'employer' | 'candidate' | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [role, setRole] = useState<'admin' | 'employer' | 'candidate' | null>(null);
   const [companySlug, setCompanySlug] = useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -43,23 +45,49 @@ export default function Navbar() {
       if (!active) return;
       if (!userId) {
         setIsSignedIn(false);
+        setIsAdmin(false);
         setRole(null);
         setCompanySlug(null);
         return;
       }
 
       setIsSignedIn(true);
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', userId)
-        .maybeSingle();
+
+      let resolvedRole: 'admin' | 'employer' | 'candidate' = 'candidate';
+      let adminFlag = false;
+
+      try {
+        const meRes = await fetch('/api/admin/me', { cache: 'no-store' });
+        if (meRes.ok) {
+          const meData = (await meRes.json()) as {
+            authenticated?: boolean;
+            isAdmin?: boolean;
+            role?: 'admin' | 'employer' | 'candidate' | null;
+          };
+          if (meData.authenticated && meData.role) {
+            resolvedRole = meData.role;
+            adminFlag = Boolean(meData.isAdmin);
+          }
+        }
+      } catch {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role')
+          .eq('id', userId)
+          .maybeSingle();
+        if (profile?.role === 'admin') {
+          resolvedRole = 'admin';
+          adminFlag = true;
+        } else if (profile?.role === 'employer') {
+          resolvedRole = 'employer';
+        }
+      }
 
       if (!active) return;
-      const resolvedRole = profile?.role === 'employer' ? 'employer' : 'candidate';
+      setIsAdmin(adminFlag);
       setRole(resolvedRole);
 
-      if (resolvedRole === 'employer') {
+      if (resolvedRole === 'employer' || adminFlag) {
         const { data: company } = await supabase
           .from('companies')
           .select('slug')
@@ -96,7 +124,8 @@ export default function Navbar() {
     router.push('/');
   }
 
-  const workspaceHref = role === 'employer' ? '/dashboard/employer' : '/dashboard/candidate';
+  const workspaceHref =
+    role === 'employer' || isAdmin ? '/dashboard/employer' : '/dashboard/candidate';
 
   return (
     <header
@@ -142,7 +171,7 @@ export default function Navbar() {
             Pricing
           </Link>
 
-          {isSignedIn && role === 'employer' && companySlug && (
+          {isSignedIn && (role === 'employer' || isAdmin) && companySlug && (
             <Link
               href={`/companies/${companySlug}`}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg transition ${
@@ -159,6 +188,20 @@ export default function Navbar() {
 
         {/* Desktop Actions */}
         <div className="hidden md:flex items-center gap-2.5">
+          {isSignedIn && isAdmin && (
+            <Link
+              href="/admin"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-extrabold border transition ${
+                pathname.startsWith('/admin')
+                  ? 'bg-blue-600/35 border-sky-300 text-white'
+                  : 'bg-[#111c3d] border-sky-300/50 hover:border-sky-300 text-sky-100'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-sky-300" />
+              Admin Console
+            </Link>
+          )}
+
           {role !== 'candidate' && (
             <Link
               href="/post-job"
@@ -171,7 +214,7 @@ export default function Navbar() {
 
           {isSignedIn ? (
             <>
-              {role === 'employer' && (
+              {(role === 'employer' || isAdmin) && (
                 <Link
                   href="/settings/billing"
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold border transition ${
@@ -194,7 +237,7 @@ export default function Navbar() {
                 }`}
               >
                 <User className="w-3.5 h-3.5 text-sky-300" />
-                {role === 'employer' ? 'Employer Workspace' : 'Candidate Workspace'}
+                {role === 'employer' || isAdmin ? 'Employer Workspace' : 'Candidate Workspace'}
               </Link>
 
               <button
@@ -245,7 +288,16 @@ export default function Navbar() {
           >
             Pricing
           </Link>
-          {isSignedIn && role === 'employer' && (
+          {isSignedIn && isAdmin && (
+            <Link
+              href="/admin"
+              onClick={() => setMobileOpen(false)}
+              className="block py-2 text-sm font-extrabold text-sky-200"
+            >
+              Admin Console
+            </Link>
+          )}
+          {isSignedIn && (role === 'employer' || isAdmin) && (
             <Link
               href="/settings/billing"
               onClick={() => setMobileOpen(false)}
@@ -271,7 +323,7 @@ export default function Navbar() {
                   onClick={() => setMobileOpen(false)}
                   className="w-full py-2.5 rounded-xl bg-[#0c142c] border border-blue-400/35 text-center text-white font-bold text-xs"
                 >
-                  {role === 'employer' ? 'Employer Workspace' : 'Candidate Workspace'}
+                  {role === 'employer' || isAdmin ? 'Employer Workspace' : 'Candidate Workspace'}
                 </Link>
                 <button
                   type="button"

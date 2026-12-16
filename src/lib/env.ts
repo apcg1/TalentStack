@@ -16,6 +16,7 @@ export interface RuntimeEnv {
   resendApiKey: string;
   resendFromEmail: string;
   adminAlertEmail: string;
+  adminEmails: string[];
   mailingAddress: string;
   serperApiKey: string;
   exaApiKey: string;
@@ -64,6 +65,17 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     '';
 
+  const adminAlertEmail = pick(cfEnv, 'ADMIN_ALERT_EMAIL', 'allpowernj@gmail.com');
+  const rawAdminList = `${pick(cfEnv, 'ADMIN_EMAILS')},${adminAlertEmail}`;
+  const adminEmails = Array.from(
+    new Set(
+      rawAdminList
+        .split(',')
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.includes('@'))
+    )
+  );
+
   return {
     raw: cfEnv,
     supabaseUrl:
@@ -89,7 +101,8 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
       'RESEND_FROM_EMAIL',
       'TalentStack AI <alerts@notifications.talentstack.io>'
     ),
-    adminAlertEmail: pick(cfEnv, 'ADMIN_ALERT_EMAIL', 'allpowernj@gmail.com'),
+    adminAlertEmail,
+    adminEmails,
     mailingAddress: pick(
       cfEnv,
       'COMPANY_MAILING_ADDRESS',

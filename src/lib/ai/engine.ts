@@ -1,4 +1,11 @@
 import type { RuntimeEnv } from '@/lib/env';
+import {
+  DEFAULT_AI_CONFIG,
+  formatFewShotExamples,
+  loadActiveAiContext,
+  type AiEngineConfig,
+  type LoadedAiContext,
+} from '@/lib/ai/config';
 
 export interface AssessmentQuestion {
   id: string;
@@ -28,23 +35,34 @@ export interface InterviewQuestionItem {
   notes: string;
 }
 
-const LOGIC_APPLICABLE_PATTERNS =
-  /\b(engineer|developer|software|data|analyst|finance|accountant|accounting|controller|estimator|dispatch|dispatcher|logistics|operations|manager|director|coordinator|architect|cyber|network|it\b|diagnostic|technician|electrician|hvac|plc|triage|nurse|rn\b|pharmacist|planner|underwriter|qa|product|marketing|strategist)\b/i;
+function matchesLogicTriggerKeywords(text: string, keywordCsv: string): boolean {
+  const tokens = (keywordCsv || DEFAULT_AI_CONFIG.logicTriggerKeywords)
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter((t) => t.length >= 2);
+
+  const lower = text.toLowerCase();
+  return tokens.some((tok) => {
+    const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b${escaped}\\b`, 'i').test(lower);
+  });
+}
 
 async function runLlmJson<T>(
   env: RuntimeEnv,
+  config: AiEngineConfig,
   systemPrompt: string,
   userPrompt: string
 ): Promise<T | null> {
   if (!env.aiBinding) return null;
   try {
-    const raw = (await env.aiBinding.run('@cf/meta/llama-3.1-8b-instruct', {
+    const raw = (await env.aiBinding.run(config.model || DEFAULT_AI_CONFIG.model, {
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
       ],
-      temperature: 0.25,
-      max_tokens: 1600,
+      temperature: config.temperature ?? 0.25,
+      max_tokens: config.maxTokens ?? 1600,
     })) as { response?: string };
 
     const text = raw?.response || '';
@@ -94,12 +112,22 @@ export async function generateAdaptiveAssessment(
     description: string;
     skills: string[];
     forceLogic?: boolean;
-  }
+  },
+  contextOverride?: LoadedAiContext
 ): Promise<GeneratedAssessmentPlan> {
+  const ctx = contextOverride ?? (await loadActiveAiContext(env));
   const autoLogic =
     typeof job.forceLogic === 'boolean'
       ? job.forceLogic
-      : LOGIC_APPLICABLE_PATTERNS.test(`${job.title} ${job.skills.join(' ')}`);
+      : matchesLogicTriggerKeywords(
+          `${job.title} ${job.skills.join(' ')}`,
+          ctx.config.logicTriggerKeywords
+        );
+
+  const fewShot = formatFewShotExamples(ctx.examples, 'logic_assessment', 2);
+  const directive = ctx.config.assessmentBuilderDirective
+    ? `\nADMIN ASSESSMENT DIRECTIVE: ${ctx.config.assessmentBuilderDirective}`
+    : '';
 
   const llm = await runLlmJson<{
     roleCategory?: string;
@@ -115,8 +143,9 @@ export async function generateAdaptiveAssessment(
     }>;
   }>(
     env,
+    ctx.config,
     `You are an EEOC-compliant industrial-organizational hiring assessment architect.
-Never ask about age, disability, medical history, family status, or prior salary.
+Never ask about age, disability, medical history, family status, or prior salary.${directive}${fewShot}
 Return STRICT JSON only matching:
 {
   "roleCategory": "operations|engineering|finance|healthcare|trades|sales|general",
@@ -168,7 +197,10 @@ Include 3 "knowledge" questions (2 multiple_choice + 1 short_answer practical sc
 
     return {
       roleCategory: llm.roleCategory || 'general',
-      logicRecommended: typeof job.forceLogic === 'boolean' ? job.forceLogic : Boolean(llm.logicRecommended ?? autoLogic),
+      logicRecommended:
+        typeof job.forceLogic === 'boolean'
+          ? job.forceLogic
+          : Boolean(llm.logicRecommended ?? autoLogic),
       logicRationale:
         llm.logicRationale ||
         (autoLogic
@@ -178,11 +210,10 @@ Include 3 "knowledge" questions (2 multiple_choice + 1 short_answer practical sc
     };
   }
 
-  // Deterministic High-Quality Fallback (Zero-crash guarantee)
   const primarySkill = job.skills[0] || job.title;
   const baseQuestions: AssessmentQuestion[] = [
     {
-      id: `q_kn_1`,
+      id: 'q_kn_1',
       section: 'knowledge',
       type: 'multiple_choice',
       prompt: `When kicking off a high-priority deliverable in ${job.title} with incomplete requirements, what is the strongest first action?`,
@@ -196,7 +227,7 @@ Include 3 "knowledge" questions (2 multiple_choice + 1 short_answer practical sc
       rubric: 'Tests proactive scoping and stakeholder communication.',
     },
     {
-      id: `q_kn_2`,
+      id: 'q_kn_2',
       section: 'knowledge',
       type: 'multiple_choice',
       prompt: `Two urgent ${primarySkill} tasks collide right before a deadline, and completing both at 100% is impossible alone. Which approach best protects quality and delivery?`,
@@ -210,20 +241,21 @@ Include 3 "knowledge" questions (2 multiple_choice + 1 short_answer practical sc
       rubric: 'Tests prioritization under operational pressure.',
     },
     {
-      id: `q_kn_3`,
+      id: 'q_kn_3',
       section: 'knowledge',
       type: 'short_answer',
       prompt: `Describe a real example where you used ${primarySkill} to diagnose a problem, improve a workflow, or prevent a costly mistake. Include the exact action you took and the measurable result.`,
       options: [],
       correctIndex: 0,
-      rubric: 'Look for concrete ownership, domain vocabulary, specific tools/steps, and a quantified outcome.',
+      rubric:
+        'Look for concrete ownership, domain vocabulary, specific tools/steps, and a quantified outcome.',
     },
   ];
 
   if (autoLogic) {
     baseQuestions.push(
       {
-        id: `q_lg_1`,
+        id: 'q_lg_1',
         section: 'logic',
         type: 'multiple_choice',
         prompt:
@@ -238,14 +270,20 @@ Include 3 "knowledge" questions (2 multiple_choice + 1 short_answer practical sc
         rubric: 'Evaluates multi-condition deductive rule precision without false assumptions.',
       },
       {
-        id: `q_lg_2`,
+        id: 'q_lg_2',
         section: 'logic',
         type: 'multiple_choice',
         prompt:
           'Applied Numerical Reasoning: A workflow processes 40 units/hour with a 5% defect rework rate. Upgrading tooling raises output to 50 units/hour and cuts defects to 2%. How many MORE defect-free units are completed in an 8-hour shift?',
-        options: ['88 more defect-free units', '80 more defect-free units', '72 more defect-free units', '96 more defect-free units'],
+        options: [
+          '88 more defect-free units',
+          '80 more defect-free units',
+          '72 more defect-free units',
+          '96 more defect-free units',
+        ],
         correctIndex: 0,
-        rubric: 'Old: 40*0.95*8 = 304 net units. New: 50*0.98*8 = 392 net units. Difference = +88 units.',
+        rubric:
+          'Old: 40*0.95*8 = 304 net units. New: 50*0.98*8 = 392 net units. Difference = +88 units.',
       }
     );
   }
@@ -268,11 +306,20 @@ export async function scoreResumeAgainstJob(
     requiredSkills: string[];
     candidateName: string;
     resumeText: string;
-  }
+  },
+  contextOverride?: LoadedAiContext
 ): Promise<{ matchScore: number; brief: string[] }> {
+  const ctx = contextOverride ?? (await loadActiveAiContext(env));
+  const fewShot = formatFewShotExamples(ctx.examples, 'resume_fit', 3);
+  const directive = ctx.config.resumeScoringDirective
+    ? `\nADMIN SCORING DIRECTIVE: ${ctx.config.resumeScoringDirective}`
+    : '';
+
   const llm = await runLlmJson<{ matchScore?: number; brief?: string[] }>(
     env,
-    `You are a strict executive technical recruiter. Score candidate resume fit 0-100 against the job and write 3 concise factual hiring bullets. Return STRICT JSON: {"matchScore": 82, "brief": ["bullet 1", "bullet 2", "bullet 3"]}`,
+    ctx.config,
+    `You are a strict executive technical recruiter. Score candidate resume fit 0-100 against the job and write 3 concise factual hiring bullets.${directive}${fewShot}
+Return STRICT JSON: {"matchScore": 82, "brief": ["bullet 1", "bullet 2", "bullet 3"]}`,
     `Job: ${params.jobTitle}\nSkills: ${params.requiredSkills.join(', ')}\nDescription: ${params.jobDescription.slice(0, 900)}\n\nCandidate: ${params.candidateName}\nResume:\n${params.resumeText.slice(0, 1800)}`
   );
 
@@ -283,7 +330,6 @@ export async function scoreResumeAgainstJob(
     };
   }
 
-  // Deterministic keyword & depth fallback
   const lowerResume = (params.resumeText || '').toLowerCase();
   const skills = params.requiredSkills.filter(Boolean);
   const matched = skills.filter((s) => lowerResume.includes(s.toLowerCase()));
@@ -300,23 +346,32 @@ export async function scoreResumeAgainstJob(
       lowerResume.length > 450
         ? 'Detailed work history with concrete operational deliverables provided.'
         : 'Concise profile submitted — verify hands-on project depth during interview.',
-      'Ready for structured Knowledge & Applied Logic assessment review.',
+      'Ready for structured readiness & analytical review.',
     ],
   };
 }
 
 export async function gradeShortAnswer(
   env: RuntimeEnv,
-  params: { prompt: string; rubric: string; answer: string }
+  params: { prompt: string; rubric: string; answer: string },
+  contextOverride?: LoadedAiContext
 ): Promise<{ score: number; feedback: string }> {
   const trimmed = (params.answer || '').trim();
   if (trimmed.length < 15) {
     return { score: 20, feedback: 'Response too brief to demonstrate applied mastery.' };
   }
 
+  const ctx = contextOverride ?? (await loadActiveAiContext(env));
+  const fewShot = formatFewShotExamples(ctx.examples, 'short_answer_grading', 3);
+  const directive = ctx.config.shortAnswerGradingDirective
+    ? `\nADMIN GRADING DIRECTIVE: ${ctx.config.shortAnswerGradingDirective}`
+    : '';
+
   const llm = await runLlmJson<{ score?: number; feedback?: string }>(
     env,
-    'Grade the candidate short answer 0-100 against the employer rubric. Return STRICT JSON: {"score": 85, "feedback": "1 sentence explanation"}',
+    ctx.config,
+    `Grade the candidate short answer 0-100 against the employer rubric.${directive}${fewShot}
+Return STRICT JSON: {"score": 85, "feedback": "1 sentence explanation"}`,
     `Question: ${params.prompt}\nRubric: ${params.rubric}\nCandidate Answer: ${trimmed.slice(0, 1200)}`
   );
 
@@ -328,7 +383,9 @@ export async function gradeShortAnswer(
   }
 
   const wordCount = trimmed.split(/\s+/).length;
-  const hasMetrics = /\d+%|\$\d+|\b(hours|days|reduced|increased|saved|built|resolved)\b/i.test(trimmed);
+  const hasMetrics = /\d+%|\$\d+|\b(hours|days|reduced|increased|saved|built|resolved)\b/i.test(
+    trimmed
+  );
   const score = Math.min(94, 55 + Math.min(25, wordCount) + (hasMetrics ? 14 : 0));
   return {
     score,
@@ -348,8 +405,15 @@ export async function generateCandidateInterviewKit(
     missedPrompts: string[];
     knowledgeScore: number | null;
     logicScore: number | null;
-  }
+  },
+  contextOverride?: LoadedAiContext
 ): Promise<{ focusSummary: string; questions: InterviewQuestionItem[] }> {
+  const ctx = contextOverride ?? (await loadActiveAiContext(env));
+  const fewShot = formatFewShotExamples(ctx.examples, 'interview_kit', 2);
+  const directive = ctx.config.interviewKitDirective
+    ? `\nADMIN INTERVIEW DIRECTIVE: ${ctx.config.interviewKitDirective}`
+    : '';
+
   const llm = await runLlmJson<{
     focusSummary?: string;
     questions?: Array<{
@@ -361,7 +425,8 @@ export async function generateCandidateInterviewKit(
     }>;
   }>(
     env,
-    `You are an executive hiring coach building a tailored, EEOC-compliant structured interview guide for a specific applicant.
+    ctx.config,
+    `You are an executive hiring coach building a tailored, EEOC-compliant structured interview guide for a specific applicant.${directive}${fewShot}
 Return STRICT JSON:
 {
   "focusSummary": "2-sentence briefing on what to verify with this candidate",
@@ -391,13 +456,18 @@ Create 5 tailored interview questions.`
       questions: llm.questions.slice(0, 6).map((q, i) => ({
         id: `ik_${Date.now()}_${i}`,
         category:
-          q.category === 'logic_probe' || q.category === 'behavioral' || q.category === 'execution'
+          q.category === 'logic_probe' ||
+          q.category === 'behavioral' ||
+          q.category === 'execution'
             ? q.category
             : 'role_gap',
-        prompt: q.prompt || `Walk through a complex ${params.jobTitle} challenge you owned end-to-end.`,
+        prompt:
+          q.prompt || `Walk through a complex ${params.jobTitle} challenge you owned end-to-end.`,
         whyAsk: q.whyAsk || 'Verifies first-hand execution depth.',
-        greenFlags: q.greenFlags || 'Specific metrics, clear trade-offs, and direct personal ownership.',
-        redFlags: q.redFlags || 'Vague "we" statements without concrete steps or measurable outcomes.',
+        greenFlags:
+          q.greenFlags || 'Specific metrics, clear trade-offs, and direct personal ownership.',
+        redFlags:
+          q.redFlags || 'Vague "we" statements without concrete steps or measurable outcomes.',
         score: 0,
         notes: '',
       })),
@@ -419,8 +489,10 @@ Create 5 tailored interview questions.`
         category: 'logic_probe',
         prompt: gapTopic,
         whyAsk: 'Directly validates reasoning on their highest-risk screening topic.',
-        greenFlags: 'Breaks constraints down systematically, checks edge cases, and explains trade-offs.',
-        redFlags: 'Guesses impulsively or blames unclear instructions without asking clarifying questions.',
+        greenFlags:
+          'Breaks constraints down systematically, checks edge cases, and explains trade-offs.',
+        redFlags:
+          'Guesses impulsively or blames unclear instructions without asking clarifying questions.',
         score: 0,
         notes: '',
       },
@@ -429,7 +501,8 @@ Create 5 tailored interview questions.`
         category: 'execution',
         prompt: `Tell me about your hands-on day-to-day workflow with ${params.requiredSkills.slice(0, 2).join(' and ') || params.jobTitle}. What separates good work from great work?`,
         whyAsk: 'Confirms resume claims match real practitioner fluency.',
-        greenFlags: 'Uses precise operational terminology, cites real metrics, and mentions quality checks.',
+        greenFlags:
+          'Uses precise operational terminology, cites real metrics, and mentions quality checks.',
         redFlags: 'Stays purely theoretical or admits others handled actual execution.',
         score: 0,
         notes: '',
@@ -437,7 +510,8 @@ Create 5 tailored interview questions.`
       {
         id: 'ik_3',
         category: 'behavioral',
-        prompt: 'Describe a time a deadline or customer expectation suddenly shifted mid-project. How did you re-prioritize and communicate?',
+        prompt:
+          'Describe a time a deadline or customer expectation suddenly shifted mid-project. How did you re-prioritize and communicate?',
         whyAsk: 'Tests reliability and communication under realistic pressure.',
         greenFlags: 'Proactive stakeholder update, clear triage logic, zero defensiveness.',
         redFlags: 'Hid delays until after deadline or blamed teammates.',
@@ -447,7 +521,8 @@ Create 5 tailored interview questions.`
       {
         id: 'ik_4',
         category: 'role_gap',
-        prompt: 'In your first 30 days on our team, what metrics or systems would you audit first to get up to speed fast?',
+        prompt:
+          'In your first 30 days on our team, what metrics or systems would you audit first to get up to speed fast?',
         whyAsk: 'Reveals ramp-up speed and self-direction.',
         greenFlags: 'Structured 30-day learning + early value plan.',
         redFlags: 'Passive expectation of weeks of hand-holding.',
