@@ -3,12 +3,17 @@ import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import { getRuntimeEnv } from '@/lib/env';
 import { SUBSCRIPTION_PLANS, type SubscriptionPlanKey } from '@/lib/billing/plans';
+import { deriveSquareIdempotencyKey, normalizeAttemptKey } from '@/lib/billing/fulfill';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { planKey?: string; jobId?: string };
+    const body = (await req.json()) as {
+      planKey?: string;
+      jobId?: string;
+      attemptId?: string;
+    };
     const planKey = body.planKey as SubscriptionPlanKey | undefined;
 
     if (!planKey || !(planKey in SUBSCRIPTION_PLANS)) {
@@ -38,8 +43,13 @@ export async function POST(req: Request) {
       );
     }
 
+    const attemptKey = normalizeAttemptKey(body.attemptId);
+    const idempotencyKey = await deriveSquareIdempotencyKey(
+      `link:${user.id}:${plan.key}:${attemptKey}`
+    );
+
     const squarePayload: Record<string, unknown> = {
-      idempotency_key: crypto.randomUUID(),
+      idempotency_key: idempotencyKey,
       description: `employer:${user.id}|plan:${plan.key}`,
       quick_pay: {
         name: plan.name,
@@ -84,6 +94,26 @@ export async function POST(req: Request) {
       auth: { persistSession: false },
     });
 
+    const paymentLinkId = squareData.payment_link?.id || null;
+    const squareOrderId = squareData.payment_link?.order_id || null;
+
+    // Avoid duplicate order rows if the exact same payment link was returned by Square idempotency
+    if (squareOrderId) {
+      const { data: existingOrder, error: existingErr } = await admin
+        .from('square_orders')
+        .select('id')
+        .eq('square_order_id', squareOrderId)
+        .maybeSingle();
+
+      if (existingErr) {
+        return NextResponse.json({ error: existingErr.message }, { status: 500 });
+      }
+
+      if (existingOrder) {
+        return NextResponse.json({ url: checkoutUrl, orderId: squareOrderId });
+      }
+    }
+
     const { error: dbErr } = await admin.from('square_orders').insert({
       employer_id: user.id,
       plan_key: plan.key,
@@ -91,8 +121,8 @@ export async function POST(req: Request) {
       slots_granted: plan.activeSlots,
       amount_cents: plan.amountCents,
       currency: 'USD',
-      square_payment_link_id: squareData.payment_link?.id || null,
-      square_order_id: squareData.payment_link?.order_id || null,
+      square_payment_link_id: paymentLinkId,
+      square_order_id: squareOrderId,
       target_job_id: body.jobId || null,
       status: 'pending',
     });
@@ -101,7 +131,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: dbErr.message }, { status: 500 });
     }
 
-    return NextResponse.json({ url: checkoutUrl, orderId: squareData.payment_link?.order_id });
+    return NextResponse.json({ url: checkoutUrl, orderId: squareOrderId });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Unable to start Square Checkout.' },

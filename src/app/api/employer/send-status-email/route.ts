@@ -48,6 +48,13 @@ export async function POST(req: Request) {
       </div>`,
     });
 
+    if (!res.ok) {
+      return NextResponse.json(
+        { ok: false, error: res.error || 'Failed to deliver candidate email.' },
+        { status: 502 }
+      );
+    }
+
     if (body.templateType === 'interview') {
       await admin
         .from('applications')
@@ -60,7 +67,7 @@ export async function POST(req: Request) {
         .eq('id', app.id);
     }
 
-    return NextResponse.json({ ok: res.ok, error: res.error });
+    return NextResponse.json({ ok: true });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Unable to send candidate email.' },

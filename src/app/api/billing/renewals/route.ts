@@ -3,6 +3,11 @@ import { createClient } from '@supabase/supabase-js';
 import { getRuntimeEnv } from '@/lib/env';
 import { SUBSCRIPTION_PLANS, type SubscriptionPlanKey } from '@/lib/billing/plans';
 import { buildDunningAlertEmail, sendTransactionalEmail } from '@/lib/email/resend';
+import {
+  deriveSquareIdempotencyKey,
+  fulfillSubscriptionOrder,
+  getOrCreateAttemptOrder,
+} from '@/lib/billing/fulfill';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,89 +30,132 @@ export async function POST(req: Request) {
     let renewed = 0;
     let enteredGrace = 0;
     let pausedExpired = 0;
+    let fulfillmentErrors = 0;
 
-    // 1. Charge due active subscriptions with auto_renew = true
-    const { data: dueProfiles } = await admin
+    // 1. Charge due active subscriptions with deterministic per-cycle idempotency
+    const { data: dueProfiles, error: dueErr } = await admin
       .from('profiles')
       .select(
-        'id, subscription_tier, square_customer_id, default_square_card_id, billing_company, billing_email, auto_renew'
+        'id, subscription_tier, current_period_end, square_customer_id, default_square_card_id, billing_company, billing_email, auto_renew'
       )
       .eq('subscription_status', 'active')
       .lte('current_period_end', nowIso)
       .limit(100);
+
+    if (dueErr) {
+      return NextResponse.json({ error: dueErr.message }, { status: 500 });
+    }
 
     for (const prof of dueProfiles || []) {
       const planKey = prof.subscription_tier as SubscriptionPlanKey;
       const plan = SUBSCRIPTION_PLANS[planKey];
 
       if (!prof.auto_renew || !plan) {
-        await admin
+        const { error: cancelErr } = await admin
           .from('profiles')
           .update({ subscription_status: 'canceled', active_job_slots: 0 })
           .eq('id', prof.id);
-        await admin
-          .from('jobs')
-          .update({ status: 'closed', paused_by_billing: true })
-          .eq('employer_id', prof.id)
-          .eq('is_external', false)
-          .eq('status', 'open');
-        pausedExpired++;
+
+        if (!cancelErr) {
+          await admin
+            .from('jobs')
+            .update({ status: 'closed', paused_by_billing: true })
+            .eq('employer_id', prof.id)
+            .eq('is_external', false)
+            .eq('status', 'open');
+          pausedExpired++;
+        }
         continue;
       }
 
       let paid = false;
       if (prof.square_customer_id && prof.default_square_card_id && env.squareAccessToken) {
-        const payRes = await fetch(`${env.squareBaseUrl}/v2/payments`, {
-          method: 'POST',
-          headers: {
-            'Square-Version': '2026-11-18',
-            Authorization: `Bearer ${env.squareAccessToken}`,
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            idempotency_key: crypto.randomUUID(),
-            source_id: prof.default_square_card_id,
-            customer_id: prof.square_customer_id,
-            location_id: env.squareLocationId,
-            autocomplete: true,
-            amount_money: { amount: plan.amountCents, currency: 'USD' },
-            note: `30-Day Auto-Renewal: ${plan.name}`,
-          }),
-        });
-        const payData = (await payRes.json()) as {
-          payment?: { id?: string; order_id?: string; status?: string };
-        };
-        if (payRes.ok && payData.payment?.status === 'COMPLETED') {
-          paid = true;
-          const nextEnd = new Date(Date.now() + plan.cycleDays * 86_400_000).toISOString();
-          await admin.from('square_orders').insert({
-            employer_id: prof.id,
-            plan_key: plan.key,
-            slots_granted: plan.activeSlots,
-            amount_cents: plan.amountCents,
-            currency: 'USD',
-            square_order_id: payData.payment.order_id || null,
-            square_payment_id: payData.payment.id || null,
-            is_renewal: true,
-            status: 'completed',
-            completed_at: nowIso,
+        const cycleAnchor = prof.current_period_end || 'cycle_0';
+        const renewalIdemKey = await deriveSquareIdempotencyKey(
+          `renew:${prof.id}:${plan.key}:${cycleAnchor}`
+        );
+
+        try {
+          const orderState = await getOrCreateAttemptOrder(admin, {
+            employerId: prof.id,
+            planKey: plan.key,
+            slotsGranted: plan.activeSlots,
+            creditsGranted: 0,
+            amountCents: plan.amountCents,
+            isRenewal: true,
+            attemptMarker: renewalIdemKey,
           });
-          await admin
-            .from('profiles')
-            .update({
-              current_period_end: nextEnd,
-              grace_period_until: null,
-              hunts_used_this_period: 0,
-            })
-            .eq('id', prof.id);
-          renewed++;
+
+          let squarePaymentId = orderState.square_payment_id;
+          let squareOrderId = orderState.square_order_id;
+
+          if (orderState.status === 'completed') {
+            paid = true;
+          } else {
+            if (orderState.status !== 'paid_unfulfilled' || !squarePaymentId) {
+              const payRes = await fetch(`${env.squareBaseUrl}/v2/payments`, {
+                method: 'POST',
+                headers: {
+                  'Square-Version': '2026-11-18',
+                  Authorization: `Bearer ${env.squareAccessToken}`,
+                  'Content-Type': 'application/json',
+                  Accept: 'application/json',
+                },
+                body: JSON.stringify({
+                  idempotency_key: renewalIdemKey,
+                  source_id: prof.default_square_card_id,
+                  customer_id: prof.square_customer_id,
+                  location_id: env.squareLocationId,
+                  autocomplete: true,
+                  amount_money: { amount: plan.amountCents, currency: 'USD' },
+                  reference_id: orderState.id,
+                  note: `30-Day Auto-Renewal: ${plan.name}`,
+                }),
+              });
+
+              const payData = (await payRes.json()) as {
+                payment?: { id?: string; order_id?: string; status?: string };
+              };
+
+              if (payRes.ok && payData.payment?.status === 'COMPLETED') {
+                squarePaymentId = payData.payment.id || null;
+                squareOrderId = payData.payment.order_id || null;
+              } else {
+                await admin
+                  .from('square_orders')
+                  .update({ status: 'failed' })
+                  .eq('id', orderState.id)
+                  .eq('status', 'pending');
+              }
+            }
+
+            if (squarePaymentId || orderState.status === 'paid_unfulfilled') {
+              paid = true;
+              await fulfillSubscriptionOrder(admin, {
+                orderId: orderState.id,
+                employerId: prof.id,
+                planKey: plan.key,
+                squarePaymentId,
+                squareOrderId,
+                cardId: prof.default_square_card_id,
+              });
+              renewed++;
+            }
+          }
+        } catch (err) {
+          console.error('Renewal fulfillment error for employer', prof.id, err);
+          fulfillmentErrors++;
+          // If charge already succeeded (paid === true), do NOT push account into past_due!
+          // Next cron sweep will re-run fulfillSubscriptionOrder idempotently without charging again.
+          if (paid) {
+            continue;
+          }
         }
       }
 
       if (!paid) {
         const graceUntil = new Date(Date.now() + 3 * 86_400_000);
-        await admin
+        const { error: graceErr } = await admin
           .from('profiles')
           .update({
             subscription_status: 'past_due',
@@ -115,23 +163,25 @@ export async function POST(req: Request) {
           })
           .eq('id', prof.id);
 
-        if (prof.billing_email) {
-          await sendTransactionalEmail(env, {
-            to: prof.billing_email,
-            subject: 'Action Required: TalentStack Renewal Payment Failed (3-Day Grace Period)',
-            html: buildDunningAlertEmail({
-              companyName: prof.billing_company || 'Employer Account',
-              planName: plan.shortName,
-              graceDeadline: graceUntil.toLocaleDateString('en-US', {
-                month: 'short',
-                day: 'numeric',
-                year: 'numeric',
+        if (!graceErr) {
+          if (prof.billing_email) {
+            await sendTransactionalEmail(env, {
+              to: prof.billing_email,
+              subject: 'Action Required: TalentStack Renewal Payment Failed (3-Day Grace Period)',
+              html: buildDunningAlertEmail({
+                companyName: prof.billing_company || 'Employer Account',
+                planName: plan.shortName,
+                graceDeadline: graceUntil.toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  year: 'numeric',
+                }),
+                billingUrl: `${env.siteUrl}/settings/billing`,
               }),
-              billingUrl: `${env.siteUrl}/settings/billing`,
-            }),
-          });
+            });
+          }
+          enteredGrace++;
         }
-        enteredGrace++;
       }
     }
 
@@ -144,20 +194,29 @@ export async function POST(req: Request) {
       .limit(100);
 
     for (const exp of expiredGrace || []) {
-      await admin
+      const { error: deactErr } = await admin
         .from('profiles')
         .update({ subscription_status: 'inactive', active_job_slots: 0 })
         .eq('id', exp.id);
-      await admin
-        .from('jobs')
-        .update({ status: 'closed', paused_by_billing: true })
-        .eq('employer_id', exp.id)
-        .eq('is_external', false)
-        .eq('status', 'open');
-      pausedExpired++;
+
+      if (!deactErr) {
+        await admin
+          .from('jobs')
+          .update({ status: 'closed', paused_by_billing: true })
+          .eq('employer_id', exp.id)
+          .eq('is_external', false)
+          .eq('status', 'open');
+        pausedExpired++;
+      }
     }
 
-    return NextResponse.json({ ok: true, renewed, enteredGrace, pausedExpired });
+    return NextResponse.json({
+      ok: true,
+      renewed,
+      enteredGrace,
+      pausedExpired,
+      fulfillmentErrors,
+    });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Renewal sweep failed.' },

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -79,6 +79,20 @@ export default function PricingCheckoutClient({
 
   const [cards, setCards] = useState<StoredCardOption[]>([]);
   const [selectedCardId, setSelectedCardId] = useState<string>('hosted');
+  const attemptMapRef = useRef<Record<string, string>>({});
+
+  function getAttemptId(planKey: SubscriptionPlanKey): string {
+    const composite = `${planKey}:${selectedCardId}`;
+    if (!attemptMapRef.current[composite]) {
+      attemptMapRef.current[composite] = crypto.randomUUID();
+    }
+    return attemptMapRef.current[composite];
+  }
+
+  function rotateAttemptId(planKey: SubscriptionPlanKey) {
+    const composite = `${planKey}:${selectedCardId}`;
+    attemptMapRef.current[composite] = crypto.randomUUID();
+  }
 
   // Enterprise Custom Quote Modal
   const [enterpriseOpen, setEnterpriseOpen] = useState(false);
@@ -127,17 +141,22 @@ export default function PricingCheckoutClient({
         const res = await fetch('/api/billing/subscribe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ planKey, cardId: selectedCardId }),
+          body: JSON.stringify({ planKey, cardId: selectedCardId, attemptId: getAttemptId(planKey) }),
         });
         const data = (await res.json()) as {
           ok?: boolean;
           activeSlots?: number;
           currentPeriodEnd?: string;
           error?: string;
+          code?: string;
         };
         if (!res.ok || !data.ok) {
+          if (data.code === 'PAYMENT_DECLINED' || res.status === 400 || res.status === 502) {
+            rotateAttemptId(planKey);
+          }
           throw new Error(data.error || 'Card charge declined.');
         }
+        rotateAttemptId(planKey);
 
         setSlots(data.activeSlots || SUBSCRIPTION_PLANS[planKey].activeSlots);
         setTier(planKey);
@@ -153,7 +172,7 @@ export default function PricingCheckoutClient({
       const res = await fetch('/api/billing/square-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ planKey }),
+        body: JSON.stringify({ planKey, attemptId: getAttemptId(planKey) }),
       });
       const data = (await res.json()) as { url?: string; error?: string };
       if (!res.ok || !data.url) {

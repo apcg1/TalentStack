@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getRuntimeEnv } from '@/lib/env';
 import { SUBSCRIPTION_PLANS, type SubscriptionPlanKey } from '@/lib/billing/plans';
+import { fulfillSubscriptionOrder } from '@/lib/billing/fulfill';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,60 +88,55 @@ export async function POST(req: Request) {
       auth: { persistSession: false },
     });
 
-    const { data: orderRow } = await supabase
+    const { data: orderRow, error: lookupErr } = await supabase
       .from('square_orders')
       .select('id, employer_id, plan_key, status')
       .eq('square_order_id', payment.order_id)
       .maybeSingle();
+
+    if (lookupErr) {
+      return NextResponse.json({ error: lookupErr.message }, { status: 500 });
+    }
 
     if (!orderRow) return NextResponse.json({ received: true, matchedOrder: false });
     if (orderRow.status === 'completed') {
       return NextResponse.json({ received: true, alreadyFulfilled: true });
     }
 
-    const { data: claimed } = await supabase
+    // Claim order as 'paid_unfulfilled' (NOT 'completed' yet!) so any failure triggers a clean Square webhook retry
+    const { data: claimed, error: claimErr } = await supabase
       .from('square_orders')
       .update({
-        status: 'completed',
+        status: 'paid_unfulfilled',
         square_payment_id: payment.id || null,
-        completed_at: new Date().toISOString(),
       })
       .eq('id', orderRow.id)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'paid_unfulfilled'])
       .select('id')
       .maybeSingle();
 
-    if (!claimed) return NextResponse.json({ received: true, alreadyFulfilled: true });
+    if (claimErr) {
+      return NextResponse.json({ error: claimErr.message }, { status: 500 });
+    }
+    if (!claimed) {
+      return NextResponse.json({ received: true, alreadyFulfilled: true });
+    }
 
     const planKey = (
       orderRow.plan_key in SUBSCRIPTION_PLANS ? orderRow.plan_key : 'single_post'
     ) as SubscriptionPlanKey;
-    const plan = SUBSCRIPTION_PLANS[planKey];
-    const nextPeriodEnd = new Date(Date.now() + plan.cycleDays * 86_400_000).toISOString();
 
-    await supabase
-      .from('profiles')
-      .update({
-        role: 'employer',
-        subscription_tier: plan.key,
-        subscription_status: 'active',
-        active_job_slots: plan.activeSlots,
-        current_period_end: nextPeriodEnd,
-        grace_period_until: null,
-        monthly_hunt_quota: plan.monthlyHuntQuota,
-        hunts_used_this_period: 0,
-        auto_renew: true,
-      })
-      .eq('id', orderRow.employer_id);
+    // Atomically updates profile, company badge & paused jobs BEFORE marking square_orders 'completed'.
+    // If any DB write fails, throws -> returns HTTP 500 so Square retries the webhook automatically.
+    await fulfillSubscriptionOrder(supabase, {
+      orderId: orderRow.id,
+      employerId: orderRow.employer_id,
+      planKey,
+      squarePaymentId: payment.id || null,
+      squareOrderId: payment.order_id,
+    });
 
-    if (plan.includesVerifiedBadge) {
-      await supabase
-        .from('companies')
-        .update({ verified: true })
-        .eq('owner_id', orderRow.employer_id);
-    }
-
-    return NextResponse.json({ received: true, fulfilled: plan.key });
+    return NextResponse.json({ received: true, fulfilled: planKey });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Webhook failed' },

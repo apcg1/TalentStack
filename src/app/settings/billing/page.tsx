@@ -87,6 +87,7 @@ export default function BillingSettingsPage() {
 
   const cardContainerRef = useRef<HTMLDivElement | null>(null);
   const cardInstanceRef = useRef<SquareCardInstance | null>(null);
+  const retryAttemptRef = useRef<string>('');
 
   const loadBilling = useCallback(async () => {
     setError('');
@@ -243,13 +244,25 @@ export default function BillingSettingsPage() {
     setError('');
     setMessage('');
     try {
+      if (!retryAttemptRef.current) {
+        retryAttemptRef.current = crypto.randomUUID();
+      }
       const res = await fetch('/api/billing/subscribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ planKey: tier as SubscriptionPlanKey }),
+        body: JSON.stringify({
+          planKey: tier as SubscriptionPlanKey,
+          attemptId: retryAttemptRef.current,
+        }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Renewal retry declined.');
+      const data = (await res.json()) as { error?: string; code?: string };
+      if (!res.ok) {
+        if (data.code === 'PAYMENT_DECLINED' || res.status === 400 || res.status === 502) {
+          retryAttemptRef.current = crypto.randomUUID();
+        }
+        throw new Error(data.error || 'Renewal retry declined.');
+      }
+      retryAttemptRef.current = '';
       setMessage('Plan renewed! Your 30-day cycle and open job slots are active.');
       await loadBilling();
     } catch (err: unknown) {

@@ -1,44 +1,36 @@
 import { NextResponse } from 'next/server';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
+import { getRuntimeEnv } from '@/lib/env';
+import { SUBSCRIPTION_PLANS, type SubscriptionPlanKey } from '@/lib/billing/plans';
+import {
+  FulfillmentError,
+  deriveSquareIdempotencyKey,
+  fulfillSubscriptionOrder,
+  getOrCreateAttemptOrder,
+  normalizeAttemptKey,
+} from '@/lib/billing/fulfill';
 
 export const dynamic = 'force-dynamic';
 
-type PlanKey = 'single_post' | 'five_pack' | 'unlimited_monthly';
-
-const PLANS: Record<PlanKey, { name: string; amountCents: number; credits: number }> = {
-  single_post: {
-    name: 'TalentStack — Single Featured Job Post (30 Days)',
-    amountCents: 4900,
-    credits: 1,
-  },
-  five_pack: {
-    name: 'TalentStack — 5 Featured Job Posts Bundle',
-    amountCents: 19900,
-    credits: 5,
-  },
-  unlimited_monthly: {
-    name: 'TalentStack — 30-Day Unlimited Hiring Pass + Verified Badge',
-    amountCents: 29900,
-    credits: 0,
-  },
+const LEGACY_PLAN_ALIASES: Record<string, SubscriptionPlanKey> = {
+  single_post: 'single_post',
+  five_pack: 'growth_5',
+  growth_5: 'growth_5',
+  unlimited_monthly: 'scale_15',
+  scale_15: 'scale_15',
 };
-
-function readEnv(envObj: Record<string, unknown>, key: string): string | undefined {
-  const val = envObj[key] ?? process.env[key];
-  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
-}
 
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       planKey?: string;
       cardId?: string;
+      attemptId?: string;
     };
 
-    const planKey = body.planKey as PlanKey | undefined;
-    if (!planKey || !(planKey in PLANS)) {
+    const resolvedKey = body.planKey ? LEGACY_PLAN_ALIASES[body.planKey] : undefined;
+    if (!resolvedKey) {
       return NextResponse.json({ error: 'Invalid plan selected.' }, { status: 400 });
     }
 
@@ -51,42 +43,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Please sign in first.' }, { status: 401 });
     }
 
-    let cfEnv: Record<string, unknown> = {};
-    try {
-      const ctx = await getCloudflareContext({ async: true });
-      cfEnv = (ctx.env || {}) as unknown as Record<string, unknown>;
-    } catch {
-      cfEnv = {};
-    }
-
-    const squareToken = readEnv(cfEnv, 'SQUARE_ACCESS_TOKEN');
-    const squareLocationId = readEnv(cfEnv, 'SQUARE_LOCATION_ID');
-    const squareEnv = (readEnv(cfEnv, 'SQUARE_ENVIRONMENT') || 'sandbox').toLowerCase();
-    const supabaseUrl =
-      readEnv(cfEnv, 'NEXT_PUBLIC_SUPABASE_URL') || process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceRoleKey = readEnv(cfEnv, 'SUPABASE_SERVICE_ROLE_KEY');
-
-    if (!squareToken || !squareLocationId || !supabaseUrl || !serviceRoleKey) {
+    const env = await getRuntimeEnv(new URL(req.url).origin);
+    if (!env.squareAccessToken || !env.squareLocationId || !env.supabaseUrl || !env.supabaseServiceRoleKey) {
       return NextResponse.json(
         { error: 'Missing Square or Supabase runtime credentials.' },
         { status: 500 }
       );
     }
 
-    const squareBaseUrl =
-      squareEnv === 'production'
-        ? 'https://connect.squareup.com'
-        : 'https://connect.squareupsandbox.com';
-
-    const admin = createAdminClient(supabaseUrl, serviceRoleKey, {
+    const admin = createAdminClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
       auth: { persistSession: false },
     });
 
-    const { data: profile } = await admin
+    const { data: profile, error: profErr } = await admin
       .from('profiles')
-      .select('square_customer_id, default_square_card_id, job_credits, unlimited_until')
+      .select('square_customer_id, default_square_card_id, current_period_end')
       .eq('id', user.id)
       .maybeSingle();
+
+    if (profErr) {
+      return NextResponse.json({ error: profErr.message }, { status: 500 });
+    }
 
     const customerId = profile?.square_customer_id;
     const targetCardId = (body.cardId || profile?.default_square_card_id || '').trim();
@@ -98,13 +75,12 @@ export async function POST(req: Request) {
       );
     }
 
-    // Verify card belongs to this employer's Square customer ID
     const listRes = await fetch(
-      `${squareBaseUrl}/v2/cards?customer_id=${encodeURIComponent(customerId)}`,
+      `${env.squareBaseUrl}/v2/cards?customer_id=${encodeURIComponent(customerId)}`,
       {
         headers: {
           'Square-Version': '2026-11-18',
-          Authorization: `Bearer ${squareToken}`,
+          Authorization: `Bearer ${env.squareAccessToken}`,
           Accept: 'application/json',
         },
       }
@@ -125,88 +101,104 @@ export async function POST(req: Request) {
       );
     }
 
-    const plan = PLANS[planKey];
+    const plan = SUBSCRIPTION_PLANS[resolvedKey];
+    const attemptKey = normalizeAttemptKey(body.attemptId);
+    const squareIdempotencyKey = await deriveSquareIdempotencyKey(
+      `chg:${user.id}:${plan.key}:${targetCardId}:${attemptKey}`
+    );
 
-    const payRes = await fetch(`${squareBaseUrl}/v2/payments`, {
-      method: 'POST',
-      headers: {
-        'Square-Version': '2026-11-18',
-        Authorization: `Bearer ${squareToken}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        idempotency_key: crypto.randomUUID(),
-        source_id: targetCardId,
-        customer_id: customerId,
-        location_id: squareLocationId,
-        autocomplete: true,
-        amount_money: {
-          amount: plan.amountCents,
-          currency: 'USD',
+    const orderState = await getOrCreateAttemptOrder(admin, {
+      employerId: user.id,
+      planKey: plan.key,
+      slotsGranted: plan.activeSlots,
+      creditsGranted: 0,
+      amountCents: plan.amountCents,
+      isRenewal: false,
+      attemptMarker: squareIdempotencyKey,
+    });
+
+    if (orderState.status === 'completed') {
+      return NextResponse.json({
+        ok: true,
+        alreadyFulfilled: true,
+        paymentId: orderState.square_payment_id,
+        planKey: plan.key,
+      });
+    }
+
+    let squarePaymentId = orderState.square_payment_id;
+    let squareOrderId = orderState.square_order_id;
+
+    if (orderState.status !== 'paid_unfulfilled' || !squarePaymentId) {
+      const payRes = await fetch(`${env.squareBaseUrl}/v2/payments`, {
+        method: 'POST',
+        headers: {
+          'Square-Version': '2026-11-18',
+          Authorization: `Bearer ${env.squareAccessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
         },
-        note: plan.name,
-      }),
-    });
+        body: JSON.stringify({
+          idempotency_key: squareIdempotencyKey,
+          source_id: targetCardId,
+          customer_id: customerId,
+          location_id: env.squareLocationId,
+          autocomplete: true,
+          amount_money: {
+            amount: plan.amountCents,
+            currency: 'USD',
+          },
+          reference_id: orderState.id,
+          note: plan.name,
+        }),
+      });
 
-    const payData = (await payRes.json()) as {
-      payment?: { id?: string; order_id?: string; status?: string };
-      errors?: Array<{ detail?: string }>;
-    };
+      const payData = (await payRes.json()) as {
+        payment?: { id?: string; order_id?: string; status?: string };
+        errors?: Array<{ detail?: string }>;
+      };
 
-    if (!payRes.ok || payData.payment?.status !== 'COMPLETED') {
-      return NextResponse.json(
-        { error: payData.errors?.[0]?.detail || 'Card charge was declined by issuer.' },
-        { status: 502 }
-      );
+      if (!payRes.ok || payData.payment?.status !== 'COMPLETED') {
+        await admin
+          .from('square_orders')
+          .update({ status: 'failed' })
+          .eq('id', orderState.id)
+          .eq('status', 'pending');
+
+        return NextResponse.json(
+          {
+            error: payData.errors?.[0]?.detail || 'Card charge was declined by issuer.',
+            code: 'PAYMENT_DECLINED',
+          },
+          { status: 502 }
+        );
+      }
+
+      squarePaymentId = payData.payment.id || null;
+      squareOrderId = payData.payment.order_id || null;
     }
 
-    // Record completed order first so any subsequent payment.updated webhook skips it idempotently
-    await admin.from('square_orders').insert({
-      employer_id: user.id,
-      plan_key: planKey,
-      credits_granted: plan.credits,
-      amount_cents: plan.amountCents,
-      currency: 'USD',
-      square_order_id: payData.payment.order_id || null,
-      square_payment_id: payData.payment.id || null,
-      status: 'completed',
-      completed_at: new Date().toISOString(),
+    await fulfillSubscriptionOrder(admin, {
+      orderId: orderState.id,
+      employerId: user.id,
+      planKey: plan.key,
+      squarePaymentId,
+      squareOrderId,
+      cardId: targetCardId,
     });
-
-    const currentCredits = typeof profile?.job_credits === 'number' ? profile.job_credits : 0;
-
-    if (planKey === 'unlimited_monthly') {
-      const baseDate =
-        profile?.unlimited_until && new Date(profile.unlimited_until).getTime() > Date.now()
-          ? new Date(profile.unlimited_until)
-          : new Date();
-      const nextExpiry = new Date(baseDate.getTime() + 30 * 86_400_000).toISOString();
-
-      await admin
-        .from('profiles')
-        .update({ unlimited_until: nextExpiry, role: 'employer' })
-        .eq('id', user.id);
-
-      await admin.from('companies').update({ verified: true }).eq('owner_id', user.id);
-    } else {
-      await admin
-        .from('profiles')
-        .update({
-          job_credits: currentCredits + plan.credits,
-          role: 'employer',
-        })
-        .eq('id', user.id);
-    }
 
     return NextResponse.json({
       ok: true,
-      paymentId: payData.payment.id,
-      planKey,
+      paymentId: squarePaymentId,
+      planKey: plan.key,
     });
   } catch (err: unknown) {
+    const isRetryable = err instanceof FulfillmentError;
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Unable to charge saved card.' },
+      {
+        error: err instanceof Error ? err.message : 'Unable to charge saved card.',
+        code: isRetryable ? 'FULFILLMENT_RETRYABLE' : 'INTERNAL_ERROR',
+      },
       { status: 500 }
     );
   }

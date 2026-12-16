@@ -162,7 +162,7 @@ export async function POST(req: Request) {
     });
 
     if (body.manualOverrideProspectId && employerUserId) {
-      const { data: p } = await admin
+      const { data: p, error: ovErr } = await admin
         .from('hunt_prospects')
         .update({ outreach_status: 'qualified', employer_override: true })
         .eq('id', body.manualOverrideProspectId)
@@ -170,11 +170,18 @@ export async function POST(req: Request) {
         .select('application_id')
         .maybeSingle();
 
+      if (ovErr) {
+        return NextResponse.json({ error: ovErr.message }, { status: 500 });
+      }
+
       if (p?.application_id) {
-        await admin
+        const { error: appErr } = await admin
           .from('applications')
           .update({ meets_employer_standards: true, pipeline_stage: 'screened' })
           .eq('id', p.application_id);
+        if (appErr) {
+          return NextResponse.json({ error: appErr.message }, { status: 500 });
+        }
       }
       return NextResponse.json({ ok: true, overridden: true });
     }
@@ -198,7 +205,7 @@ export async function POST(req: Request) {
       const inviteUrl = `${env.siteUrl}/hunt-invite/${prospect.invite_token}`;
       const unsubUrl = `${env.siteUrl}/api/hunt/unsubscribe?token=${prospect.invite_token}`;
 
-      await sendTransactionalEmail(env, {
+      const emailResult = await sendTransactionalEmail(env, {
         to: prospect.email,
         subject: `Shortlist Invitation: ${jobRec.title} at ${jobRec.company_name}`,
         html: buildHuntInviteEmail({
@@ -216,10 +223,34 @@ export async function POST(req: Request) {
         }),
       });
 
-      await admin
+      if (!emailResult.ok) {
+        return NextResponse.json(
+          { error: emailResult.error || 'Failed to deliver invitation email.' },
+          { status: 502 }
+        );
+      }
+
+      const { error: markErr } = await admin
         .from('hunt_prospects')
         .update({ outreach_status: 'contacted', contacted_at: new Date().toISOString() })
         .eq('id', prospect.id);
+
+      if (markErr) {
+        return NextResponse.json({ error: markErr.message }, { status: 500 });
+      }
+
+      if (prospect.signal_type !== 'vault_match') {
+        const { data: empProf } = await admin
+          .from('profiles')
+          .select('hunts_used_this_period')
+          .eq('id', employerUserId)
+          .maybeSingle();
+
+        await admin
+          .from('profiles')
+          .update({ hunts_used_this_period: (empProf?.hunts_used_this_period ?? 0) + 1 })
+          .eq('id', employerUserId);
+      }
 
       return NextResponse.json({ ok: true, contacted: 1 });
     }
@@ -241,6 +272,7 @@ export async function POST(req: Request) {
     let discoveredCount = 0;
     let contactedCount = 0;
     let nudgedCount = 0;
+    let deliveryFailures = 0;
 
     for (const job of activeJobs || []) {
       const { data: emp } = await admin
@@ -311,15 +343,10 @@ export async function POST(req: Request) {
         }
 
         const firstName = sig.fullName.split(/\s+/)[0] || 'there';
-        // Discreet, executive invitation — never reveals sourcing signals
         const messageBody = `Hi ${firstName},\n\nYour professional background stood out as a strong match for our open ${job.title} opportunity at ${job.company_name} (${job.location}${job.salary_range ? ` • ${job.salary_range}` : ''}).\n\nYou are invited to submit a priority application directly to our hiring team's shortlist using the private link below.`;
 
-        const shouldAutoSend =
-          job.hunt_mode === 'autonomous' &&
-          Boolean(sig.email) &&
-          (sig.signalType === 'vault_match' || used < quota);
-
-        const { data: inserted } = await admin
+        // Always insert as 'discovered' first; only promote to 'contacted' & increment quota AFTER verified email delivery
+        const { data: inserted, error: insertErr } = await admin
           .from('hunt_prospects')
           .insert({
             job_id: job.id,
@@ -337,20 +364,25 @@ export async function POST(req: Request) {
             profile_fit_score: sig.fitScore,
             outreach_subject: `Shortlist Invitation: ${job.title} at ${job.company_name}`,
             outreach_body: messageBody,
-            outreach_status: shouldAutoSend ? 'contacted' : 'discovered',
-            contacted_at: shouldAutoSend ? new Date().toISOString() : null,
+            outreach_status: 'discovered',
+            contacted_at: null,
           })
           .select('id, invite_token')
           .single();
 
-        if (!inserted) continue;
+        if (insertErr || !inserted) continue;
         discoveredCount++;
+
+        const shouldAutoSend =
+          job.hunt_mode === 'autonomous' &&
+          Boolean(sig.email) &&
+          (sig.signalType === 'vault_match' || used < quota);
 
         if (shouldAutoSend && sig.email) {
           const inviteUrl = `${env.siteUrl}/hunt-invite/${inserted.invite_token}`;
           const unsubUrl = `${env.siteUrl}/api/hunt/unsubscribe?token=${inserted.invite_token}`;
 
-          await sendTransactionalEmail(env, {
+          const emailResult = await sendTransactionalEmail(env, {
             to: sig.email,
             subject: `Shortlist Invitation: ${job.title} at ${job.company_name}`,
             html: buildHuntInviteEmail({
@@ -365,6 +397,24 @@ export async function POST(req: Request) {
               mailingAddress: env.mailingAddress,
             }),
           });
+
+          if (!emailResult.ok) {
+            deliveryFailures++;
+            continue;
+          }
+
+          const { error: contactedUpdErr } = await admin
+            .from('hunt_prospects')
+            .update({
+              outreach_status: 'contacted',
+              contacted_at: new Date().toISOString(),
+            })
+            .eq('id', inserted.id);
+
+          if (contactedUpdErr) {
+            deliveryFailures++;
+            continue;
+          }
 
           if (sig.phone && sig.smsConsent) {
             await sendCompliantOptInSms(env, {
@@ -401,7 +451,7 @@ export async function POST(req: Request) {
           const inviteUrl = `${env.siteUrl}/hunt-invite/${st.invite_token}`;
           const unsubUrl = `${env.siteUrl}/api/hunt/unsubscribe?token=${st.invite_token}`;
 
-          await sendTransactionalEmail(env, {
+          const nudgeResult = await sendTransactionalEmail(env, {
             to: st.email,
             subject: `Reminder: ${job.title} shortlist invitation at ${job.company_name}`,
             html: buildHuntInviteEmail({
@@ -417,11 +467,19 @@ export async function POST(req: Request) {
             }),
           });
 
-          await admin
+          if (!nudgeResult.ok) {
+            deliveryFailures++;
+            continue;
+          }
+
+          const { error: nudgeUpdErr } = await admin
             .from('hunt_prospects')
             .update({ outreach_status: 'nudged', nudged_at: new Date().toISOString() })
             .eq('id', st.id);
-          nudgedCount++;
+
+          if (!nudgeUpdErr) {
+            nudgedCount++;
+          }
         }
       }
     }
@@ -431,6 +489,7 @@ export async function POST(req: Request) {
       discovered: discoveredCount,
       contacted: contactedCount,
       nudged: nudgedCount,
+      deliveryFailures,
     });
   } catch (err: unknown) {
     return NextResponse.json(
