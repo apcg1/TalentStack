@@ -1,0 +1,33 @@
+name: TalentStack Daily Sync, Billing Renewals & Shortlist Pipeline
+
+on:
+  schedule:
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+
+jobs:
+  daily_ops:
+    runs-on: ubuntu-latest
+    env:
+      SYNC_SECRET: ${{ secrets.SYNC_SECRET }}
+      SITE_URL: "https://talentstack.allpowernj.workers.dev"
+    steps:
+      - name: 1. Sync Inbound Partner Job Feeds
+        run: |
+          if [ -z "$SYNC_SECRET" ]; then
+            echo "::error::SYNC_SECRET is missing in GitHub Repository Secrets."
+            exit 1
+          fi
+          STATUS=$(curl -s -L -o sync.json -w "%{http_code}" -X POST -A "Mozilla/5.0" -H "Authorization: Bearer $SYNC_SECRET" "$SITE_URL/api/sync-jobs?limit=20")
+          echo "Sync HTTP: $STATUS — $(cat sync.json)"
+          if [ "$STATUS" -ne 200 ]; then exit 1; fi
+
+      - name: 2. Process 30-Day Recurring Subscription Renewals & Grace Window
+        run: |
+          STATUS=$(curl -s -L -o renewals.json -w "%{http_code}" -X POST -A "Mozilla/5.0" -H "Authorization: Bearer $SYNC_SECRET" "$SITE_URL/api/billing/renewals")
+          echo "Renewals HTTP: $STATUS — $(cat renewals.json)"
+
+      - name: 3. Refresh Background Candidate Matching Pipeline
+        run: |
+          STATUS=$(curl -s -L -o pipeline.json -w "%{http_code}" -X POST -A "Mozilla/5.0" -H "Authorization: Bearer $SYNC_SECRET" "$SITE_URL/api/hunt/run")
+          echo "Pipeline HTTP: $STATUS — $(cat pipeline.json)"
