@@ -12,6 +12,11 @@ import {
 } from 'lucide-react';
 import { getRuntimeEnv } from '@/lib/env';
 import JobApplyAssessmentWidget from '@/components/JobApplyAssessmentWidget';
+import {
+  escapeHtmlText,
+  safeJsonLdStringify,
+  sanitizeExternalHttpUrl,
+} from '@/lib/security/tokens';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,11 +37,21 @@ export default async function JobDetailPage({
 
   if (!job) notFound();
 
+  const externalApplyHref = sanitizeExternalHttpUrl(
+    job.external_apply_url ?? job.external_url ?? null
+  );
+
+  const isExpired =
+    Boolean(job.expires_at) && new Date(job.expires_at).getTime() <= Date.now();
+  const isOpen = job.status === 'open' && !isExpired;
+
+  const escapedDescription = escapeHtmlText(job.description || '').replace(/\n/g, '<br/>');
+
   const jsonLd = {
     '@context': 'https://schema.org/',
     '@type': 'JobPosting',
     title: job.title,
-    description: (job.description || '').replace(/\n/g, '<br/>'),
+    description: escapedDescription,
     datePosted: job.created_at,
     validThrough:
       job.expires_at ||
@@ -45,7 +60,7 @@ export default async function JobDetailPage({
     hiringOrganization: {
       '@type': 'Organization',
       name: job.company_name,
-      logo: job.company_logo_url || undefined,
+      logo: sanitizeExternalHttpUrl(job.company_logo_url) || undefined,
     },
     jobLocation: {
       '@type': 'Place',
@@ -62,20 +77,21 @@ export default async function JobDetailPage({
     <div className="min-h-screen power-room-bg text-slate-100">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLdStringify(jsonLd) }}
       />
       <main className="max-w-5xl mx-auto px-6 py-12 grid lg:grid-cols-5 gap-8 items-start">
         <div className="lg:col-span-3 space-y-6">
           <div className="cobalt-card p-7 rounded-2xl space-y-4">
             <div className="flex items-start gap-4">
               {job.company_logo_url ? (
-                <img
-                  src={job.company_logo_url}
-                  alt={job.company_name}
-                  className="w-14 h-14 rounded-xl object-cover border border-blue-500/30 bg-slate-900"
+                <div
+                  role="img"
+                  aria-label={job.company_name}
+                  style={{ backgroundImage: `url(${job.company_logo_url})` }}
+                  className="w-14 h-14 rounded-xl bg-cover bg-center border border-blue-500/30 bg-slate-900 shrink-0"
                 />
               ) : (
-                <div className="w-14 h-14 rounded-xl bg-blue-950 border border-blue-500/35 flex items-center justify-center font-black text-sky-300 text-lg">
+                <div className="w-14 h-14 rounded-xl bg-blue-950 border border-blue-500/35 flex items-center justify-center font-black text-sky-300 text-lg shrink-0">
                   {(job.company_name || 'TS').slice(0, 2).toUpperCase()}
                 </div>
               )}
@@ -151,22 +167,42 @@ export default async function JobDetailPage({
         </div>
 
         <div className="lg:col-span-2">
-          {job.is_external && job.external_url ? (
+          {!isOpen ? (
+            <div className="cobalt-card p-6 rounded-2xl space-y-3">
+              <h3 className="text-lg font-bold text-white">Position Closed</h3>
+              <p className="text-xs text-slate-300">
+                This opening is no longer accepting new applications. Browse active roles on the
+                TalentStack job feed.
+              </p>
+              <Link
+                href="/#jobs"
+                className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center"
+              >
+                Browse Open Jobs
+              </Link>
+            </div>
+          ) : job.is_external ? (
             <div className="cobalt-card p-6 rounded-2xl space-y-4">
               <h3 className="text-lg font-bold text-white">External Partner Listing</h3>
               <p className="text-xs text-slate-300">
-                This opening is syndicated from an external employer portal. Continue to their
-                application page below.
+                This opening is syndicated from {job.company_name}&apos;s career portal. Continue
+                directly to their application page below.
               </p>
-              <a
-                href={job.external_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2"
-              >
-                Apply on Employer Site
-                <ExternalLink className="w-4 h-4" />
-              </a>
+              {externalApplyHref ? (
+                <a
+                  href={externalApplyHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2"
+                >
+                  Apply on Employer Site
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              ) : (
+                <p className="text-xs text-amber-300">
+                  Direct external application link unavailable for this syndicated listing.
+                </p>
+              )}
             </div>
           ) : (
             <JobApplyAssessmentWidget

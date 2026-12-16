@@ -4,6 +4,7 @@ import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import { getRuntimeEnv } from '@/lib/env';
 import { scoreResumeAgainstJob, type AssessmentQuestion } from '@/lib/ai/engine';
 import { buildApplicantDossierEmail, sendTransactionalEmail } from '@/lib/email/resend';
+import { signAssessmentToken } from '@/lib/security/tokens';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,12 +51,35 @@ export async function POST(req: Request) {
     const { data: job } = await admin
       .from('jobs')
       .select(
-        'id, employer_id, title, company_name, description, required_skills, assessment_enabled, logic_enabled, hunt_min_fit'
+        'id, employer_id, title, company_name, description, required_skills, status, is_external, expires_at, assessment_enabled, logic_enabled, hunt_min_fit'
       )
       .eq('id', jobId)
       .maybeSingle();
 
-    if (!job) return NextResponse.json({ error: 'Job listing not found.' }, { status: 404 });
+    if (!job) {
+      return NextResponse.json({ error: 'Job listing not found.' }, { status: 404 });
+    }
+
+    if (job.is_external) {
+      return NextResponse.json(
+        { error: 'External syndicated listings must be applied to on the employer site.' },
+        { status: 400 }
+      );
+    }
+
+    if (job.status !== 'open') {
+      return NextResponse.json(
+        { error: 'This job listing is closed and no longer accepting applications.' },
+        { status: 400 }
+      );
+    }
+
+    if (job.expires_at && new Date(job.expires_at).getTime() <= Date.now()) {
+      return NextResponse.json(
+        { error: 'This job listing has expired and is no longer accepting applications.' },
+        { status: 400 }
+      );
+    }
 
     let huntProspectId: string | null = null;
     let sourceChannel = 'direct';
@@ -63,8 +87,9 @@ export async function POST(req: Request) {
     if (body.inviteToken) {
       const { data: prospect } = await admin
         .from('hunt_prospects')
-        .select('id')
+        .select('id, job_id')
         .eq('invite_token', body.inviteToken)
+        .eq('job_id', jobId)
         .maybeSingle();
       if (prospect) {
         huntProspectId = prospect.id;
@@ -150,7 +175,6 @@ export async function POST(req: Request) {
         .eq('id', huntProspectId);
     }
 
-    // If no assessment is required, notify employer right away
     if (!requiresAssessment && job.employer_id) {
       const { data: empProfile } = await admin
         .from('profiles')
@@ -181,7 +205,6 @@ export async function POST(req: Request) {
       }
     }
 
-    // Sanitize questions (strip correctIndex & rubric before sending to browser)
     const clientQuestions = rawQuestions.map((q) => ({
       id: q.id,
       section: q.section,
@@ -190,9 +213,15 @@ export async function POST(req: Request) {
       options: q.options,
     }));
 
+    const signingSecret = env.supabaseServiceRoleKey || env.syncSecret;
+    const assessmentToken = requiresAssessment
+      ? await signAssessmentToken(appRow.id, signingSecret)
+      : null;
+
     return NextResponse.json({
       ok: true,
       applicationId: appRow.id,
+      assessmentToken,
       matchScore: aiFit.matchScore,
       requiresAssessment,
       questions: clientQuestions,

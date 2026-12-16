@@ -1,4 +1,5 @@
 import type { RuntimeEnv } from '@/lib/env';
+import { timingSafeEqualStrings } from '@/lib/security/tokens';
 
 export const FCC_2026_OPTOUT_KEYWORDS = new Set([
   'STOP',
@@ -12,7 +13,6 @@ export const FCC_2026_OPTOUT_KEYWORDS = new Set([
 ]);
 
 export function isWithinUsQuietHours(): boolean {
-  // Enforce 8:00 AM - 8:00 PM America/New_York default safe window
   try {
     const formatter = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/New_York',
@@ -24,6 +24,45 @@ export function isWithinUsQuietHours(): boolean {
   } catch {
     return false;
   }
+}
+
+export async function verifyTwilioSignature(params: {
+  authToken: string;
+  signatureHeader: string;
+  webhookUrl: string;
+  formParams: URLSearchParams;
+}): Promise<boolean> {
+  if (!params.authToken || !params.signatureHeader || !params.webhookUrl) {
+    return false;
+  }
+
+  const sortedEntries = Array.from(params.formParams.entries()).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0
+  );
+
+  let payload = params.webhookUrl;
+  for (const [key, value] of sortedEntries) {
+    payload += key + value;
+  }
+
+  const encoder = new TextEncoder();
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(params.authToken),
+    { name: 'HMAC', hash: 'SHA-1' },
+    false,
+    ['sign']
+  );
+
+  const macBuffer = await crypto.subtle.sign('HMAC', cryptoKey, encoder.encode(payload));
+  const macBytes = new Uint8Array(macBuffer);
+  let binary = '';
+  for (let i = 0; i < macBytes.length; i++) {
+    binary += String.fromCharCode(macBytes[i]);
+  }
+  const expectedBase64 = btoa(binary);
+
+  return timingSafeEqualStrings(expectedBase64, params.signatureHeader.trim());
 }
 
 export async function sendCompliantOptInSms(

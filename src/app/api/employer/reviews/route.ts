@@ -5,6 +5,15 @@ import { getRuntimeEnv } from '@/lib/env';
 
 export const dynamic = 'force-dynamic';
 
+const ALLOWED_STAGES = new Set([
+  'new',
+  'screened',
+  'interviewing',
+  'offer',
+  'hired',
+  'archived',
+]);
+
 export async function POST(req: Request) {
   try {
     const supabaseUser = await createServerSupabase();
@@ -35,7 +44,18 @@ export async function POST(req: Request) {
     });
 
     if (body.action === 'toggle_job_status' && body.jobId && body.jobStatus) {
-      if (body.jobStatus === 'open') {
+      const { data: targetJob } = await admin
+        .from('jobs')
+        .select('id, employer_id, status')
+        .eq('id', body.jobId)
+        .eq('employer_id', user.id)
+        .maybeSingle();
+
+      if (!targetJob) {
+        return NextResponse.json({ error: 'Forbidden: Job not owned by requester.' }, { status: 403 });
+      }
+
+      if (body.jobStatus === 'open' && targetJob.status !== 'open') {
         const [{ data: prof }, { count: openCount }] = await Promise.all([
           admin
             .from('profiles')
@@ -64,7 +84,7 @@ export async function POST(req: Request) {
       const { error } = await admin
         .from('jobs')
         .update({ status: body.jobStatus, paused_by_billing: false })
-        .eq('id', body.jobId)
+        .eq('id', targetJob.id)
         .eq('employer_id', user.id);
 
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -75,11 +95,37 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing applicationId' }, { status: 400 });
     }
 
+    // Verify application belongs to a job owned by the authenticated employer
+    const { data: ownedApp } = await admin
+      .from('applications')
+      .select('id, job_id, jobs!inner(id, employer_id)')
+      .eq('id', body.applicationId)
+      .maybeSingle();
+
+    const jobRecord = ownedApp
+      ? Array.isArray(ownedApp.jobs)
+        ? ownedApp.jobs[0]
+        : ownedApp.jobs
+      : null;
+
+    if (!ownedApp || !jobRecord || jobRecord.employer_id !== user.id) {
+      return NextResponse.json(
+        { error: 'Forbidden: Application does not belong to your employer account.' },
+        { status: 403 }
+      );
+    }
+
     if (body.pipelineStage) {
-      await admin
+      if (!ALLOWED_STAGES.has(body.pipelineStage)) {
+        return NextResponse.json({ error: 'Invalid pipeline stage.' }, { status: 400 });
+      }
+      const { error: stageErr } = await admin
         .from('applications')
         .update({ pipeline_stage: body.pipelineStage })
-        .eq('id', body.applicationId);
+        .eq('id', ownedApp.id)
+        .eq('job_id', ownedApp.job_id);
+
+      if (stageErr) return NextResponse.json({ error: stageErr.message }, { status: 500 });
     }
 
     if (body.action === 'update_stage') {
@@ -101,8 +147,8 @@ export async function POST(req: Request) {
       .upsert(
         {
           employer_id: user.id,
-          application_id: body.applicationId,
-          job_id: body.jobId || null,
+          application_id: ownedApp.id,
+          job_id: ownedApp.job_id,
           candidate_name: body.candidateName || null,
           candidate_email: body.candidateEmail || null,
           skills_stars: s1,

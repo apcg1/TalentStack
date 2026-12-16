@@ -23,6 +23,7 @@ export interface RuntimeEnv {
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioPhoneNumber: string;
+  twilioWebhookUrl: string;
   siteUrl: string;
   aiBinding: {
     run: (model: string, input: Record<string, unknown>) => Promise<unknown>;
@@ -56,14 +57,18 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
     | { run?: (model: string, input: Record<string, unknown>) => Promise<unknown> }
     | undefined;
 
+  const publishableKey =
+    pick(cfEnv, 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
+    pick(cfEnv, 'NEXT_PUBLIC_SUPABASE_ANON_KEY') ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    '';
+
   return {
     raw: cfEnv,
     supabaseUrl:
       pick(cfEnv, 'NEXT_PUBLIC_SUPABASE_URL') || process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-    supabasePublishableKey:
-      pick(cfEnv, 'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-      '',
+    supabasePublishableKey: publishableKey,
     supabaseServiceRoleKey: pick(cfEnv, 'SUPABASE_SERVICE_ROLE_KEY'),
     syncSecret: pick(cfEnv, 'SYNC_SECRET'),
     squareEnv,
@@ -96,6 +101,7 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
     twilioAccountSid: pick(cfEnv, 'TWILIO_ACCOUNT_SID'),
     twilioAuthToken: pick(cfEnv, 'TWILIO_AUTH_TOKEN'),
     twilioPhoneNumber: pick(cfEnv, 'TWILIO_PHONE_NUMBER'),
+    twilioWebhookUrl: pick(cfEnv, 'TWILIO_WEBHOOK_URL'),
     siteUrl,
     aiBinding:
       aiCandidate && typeof aiCandidate.run === 'function'

@@ -46,6 +46,7 @@ export default function JobApplyAssessmentWidget({
   const [resumeText, setResumeText] = useState('');
 
   const [applicationId, setApplicationId] = useState('');
+  const [assessmentToken, setAssessmentToken] = useState('');
   const [questions, setQuestions] = useState<SanitizedQuestion[]>([]);
   const [answers, setAnswers] = useState<
     Record<string, { selectedIndex?: number; textAnswer?: string }>
@@ -60,7 +61,6 @@ export default function JobApplyAssessmentWidget({
     qualified?: boolean;
   } | null>(null);
 
-  // Lightweight integrity signals (no invasive webcam)
   const startTimeRef = useRef<number>(Date.now());
   const pasteCountRef = useRef<number>(0);
   const tabSwitchesRef = useRef<number>(0);
@@ -107,6 +107,7 @@ export default function JobApplyAssessmentWidget({
       if (!res.ok) throw new Error(data.error || 'Could not submit application.');
 
       setApplicationId(data.applicationId);
+      setAssessmentToken(data.assessmentToken || '');
       if (data.requiresAssessment && Array.isArray(data.questions) && data.questions.length > 0) {
         setQuestions(data.questions);
         setStage('assessment');
@@ -137,6 +138,7 @@ export default function JobApplyAssessmentWidget({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           applicationId,
+          assessmentToken,
           answers: formattedAnswers,
           completionSeconds: Math.max(5, Math.floor((Date.now() - startTimeRef.current) / 1000)),
           pasteCount: pasteCountRef.current,

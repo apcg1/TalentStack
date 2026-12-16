@@ -1,94 +1,88 @@
 import { NextResponse } from 'next/server';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { createClient as createServerSupabase } from '@/lib/supabase/server';
+import { getRuntimeEnv } from '@/lib/env';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
-    const { roleTitle, companyName, location, salaryRange, roughNotes } = await req.json();
+    const supabase = await createServerSupabase();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
 
-    if (!roleTitle || !roughNotes) {
+    if (!user) {
       return NextResponse.json(
-        { error: 'Role title and rough notes are required.' },
-        { status: 400 }
+        { error: 'Authentication required. Please sign in to generate job descriptions.' },
+        { status: 401 }
       );
     }
 
-    const { env } = await getCloudflareContext({ async: true });
-    const ai = (env as Record<string, any>)?.AI;
+    const body = (await req.json()) as {
+      title?: string;
+      companyName?: string;
+      company_name?: string;
+      location?: string;
+      skills?: string[] | string;
+      required_skills?: string[] | string;
+      notes?: string;
+    };
 
-    if (!ai) {
-      return NextResponse.json(
-        {
-          error:
-            'Workers AI binding "AI" is missing. Go to Cloudflare Dashboard -> talentstack -> Settings -> Bindings and add Workers AI named AI.',
-        },
-        { status: 500 }
-      );
+    const title = (body.title || '').trim().slice(0, 120);
+    if (!title) {
+      return NextResponse.json({ error: 'Job title is required.' }, { status: 400 });
     }
 
-    const prompt = `You are an expert technical and business recruiter for TalentStack.
-Turn the employer's rough notes into a clear, high-converting, structured job posting.
+    const company = (body.companyName || body.company_name || 'Our Company').trim().slice(0, 120);
+    const location = (body.location || 'United States').trim().slice(0, 120);
+    const rawSkills = body.skills ?? body.required_skills ?? [];
+    const skills = Array.isArray(rawSkills)
+      ? rawSkills.map((s) => String(s).trim()).filter(Boolean).slice(0, 15)
+      : String(rawSkills)
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 15);
+    const notes = (body.notes || '').trim().slice(0, 1200);
 
-Role: ${roleTitle}
-Company: ${companyName || 'Confidential'}
-Location: ${location || 'Not specified'}
-Salary: ${salaryRange || 'Competitive'}
-Rough Notes: ${roughNotes}
+    const env = await getRuntimeEnv(new URL(req.url).origin);
 
-Return ONLY valid JSON in this exact format with no markdown fences and no extra text:
-{
-  "title": "Refined job title",
-  "description": "Engaging 3-paragraph job description covering role overview, key responsibilities, and qualifications. Separate paragraphs with \\n\\n.",
-  "required_skills": ["Skill 1", "Skill 2", "Skill 3", "Skill 4", "Skill 5"]
-}`;
-
-    const aiResponse = await ai.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You are a JSON API. Output strictly valid JSON matching the requested keys with no markdown code blocks.',
-        },
-        { role: 'user', content: prompt },
-      ],
-      max_tokens: 1200,
-      temperature: 0.3,
-    });
-
-    const rawOutput = aiResponse?.response ?? aiResponse;
-    let parsed: any;
-
-    if (rawOutput && typeof rawOutput === 'object') {
-      parsed = rawOutput;
-    } else if (typeof rawOutput === 'string') {
-      const cleaned = rawOutput.replace(/```json|```/gi, '').trim();
-      const firstBrace = cleaned.indexOf('{');
-      const lastBrace = cleaned.lastIndexOf('}');
-      const jsonSlice =
-        firstBrace !== -1 && lastBrace !== -1
-          ? cleaned.slice(firstBrace, lastBrace + 1)
-          : cleaned;
-
+    if (env.aiBinding) {
       try {
-        parsed = JSON.parse(jsonSlice);
+        const aiRes = (await env.aiBinding.run('@cf/meta/llama-3.1-8b-instruct', {
+          messages: [
+            {
+              role: 'system',
+              content:
+                'Write a clear, EEOC-compliant job description with 3 concise sections: Role Mission, Core Responsibilities (4 bullets), and Qualifications (4 bullets). Plain text only.',
+            },
+            {
+              role: 'user',
+              content: `Title: ${title}\nCompany: ${company}\nLocation: ${location}\nSkills: ${skills.join(', ')}\nNotes: ${notes}`,
+            },
+          ],
+          max_tokens: 650,
+        })) as { response?: string };
+
+        if (aiRes?.response) {
+          const text = aiRes.response.trim();
+          return NextResponse.json({ description: text, jobDescription: text, content: text });
+        }
       } catch {
-        const sanitized = jsonSlice.replace(/"(?:[^"\\]|\\.)*"/g, (match) =>
-          match.replace(/\r?\n/g, '\\n')
-        );
-        parsed = JSON.parse(sanitized);
+        // deterministic fallback below
       }
-    } else {
-      throw new Error('Empty response from Workers AI.');
     }
+
+    const fallback = `${company} is hiring a ${title} (${location}) to drive reliable execution and measurable impact.\n\nCore Responsibilities:\n• Own daily ${skills[0] || title} workflows with high precision and accountability.\n• Partner across operations and leadership to hit weekly delivery targets.\n• Troubleshoot bottlenecks proactively and document repeatable improvements.\n\nQualifications:\n• Hands-on experience with ${skills.join(', ') || title}.\n• Strong analytical judgment and clear communication skills.`;
 
     return NextResponse.json({
-      title: parsed.title || roleTitle,
-      description: parsed.description || '',
-      required_skills: Array.isArray(parsed.required_skills) ? parsed.required_skills : [],
+      description: fallback,
+      jobDescription: fallback,
+      content: fallback,
     });
-  } catch (error: any) {
-    console.error('AI generation error:', error);
+  } catch (err: unknown) {
     return NextResponse.json(
-      { error: `AI generation failed: ${error?.message || 'Unknown error'}` },
+      { error: err instanceof Error ? err.message : 'Unable to generate job description.' },
       { status: 500 }
     );
   }

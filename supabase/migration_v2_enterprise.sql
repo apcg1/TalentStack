@@ -1,5 +1,5 @@
 -- ============================================================================
--- TALENTSTACK V2 ENTERPRISE MIGRATION
+-- TALENTSTACK V2 ENTERPRISE MIGRATION (WITH SECURITY & EXTERNAL URL PATCHES)
 -- 30-Day Recurring Subscriptions ($99 / $349 / $799 + Custom Enterprise)
 -- Adaptive Knowledge + Applied Logic Assessments, 10x Company Hub + Storage,
 -- Employer Candidate Rating Vault, Editable AI Interview Kits, Autonomous Hunt
@@ -30,7 +30,6 @@ alter table public.profiles
   add column if not exists sms_opt_in boolean not null default false,
   add column if not exists sms_opt_in_at timestamptz;
 
--- Remove unpaid free starter credits so 0 free posts are given away
 update public.profiles p
 set job_credits = 0
 where coalesce(p.job_credits, 0) > 0
@@ -39,7 +38,6 @@ where coalesce(p.job_credits, 0) > 0
     where o.employer_id = p.id and o.status = 'completed'
   );
 
--- Ensure square_orders exists and supports recurring renewals
 create table if not exists public.square_orders (
   id uuid primary key default gen_random_uuid(),
   employer_id uuid not null references public.profiles(id) on delete cascade,
@@ -89,7 +87,6 @@ alter table public.companies
   add column if not exists video_url text,
   add column if not exists updated_at timestamptz not null default now();
 
--- Public Supabase Storage bucket for Company Logos & Hero Banners
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'company-media',
@@ -125,8 +122,10 @@ create policy "Authenticated users update own company media"
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
--- 3. JOBS: Pay Transparency, Assessment Flags & Autonomous Hunt Settings
+-- 3. JOBS: Pay Transparency, External Apply URL Alignment & Autonomous Hunt
 alter table public.jobs
+  add column if not exists external_apply_url text,
+  add column if not exists external_url text,
   add column if not exists pay_min numeric,
   add column if not exists pay_max numeric,
   add column if not exists benefits_summary text,
@@ -141,7 +140,12 @@ alter table public.jobs
   add column if not exists required_license text,
   add column if not exists paused_by_billing boolean not null default false;
 
--- Enforce Active 30-Day Subscription Slots (Zero Free Direct Job Posts)
+update public.jobs
+set external_apply_url = coalesce(external_apply_url, external_url)
+where is_external = true
+  and external_apply_url is null
+  and external_url is not null;
+
 create or replace function public.enforce_employer_job_credits()
 returns trigger
 language plpgsql
@@ -157,12 +161,10 @@ declare
   v_open_count integer;
   v_has_active_sub boolean := false;
 begin
-  -- External aggregated jobs bypass employer billing
   if new.is_external = true or new.employer_id is null then
     return new;
   end if;
 
-  -- Only enforce when publishing an open job
   if coalesce(new.status, 'open') <> 'open' then
     return new;
   end if;
@@ -205,7 +207,6 @@ begin
       return new;
     end if;
 
-    -- Fall through to legacy paid single credits if employer has any banked
     if v_credits > 0 then
       update public.profiles
         set job_credits = job_credits - 1
@@ -233,7 +234,7 @@ create trigger trg_enforce_employer_job_credits
   for each row
   execute function public.enforce_employer_job_credits();
 
--- 4. JOB ASSESSMENTS (Role Knowledge + Applied Logic Questions)
+-- 4. JOB ASSESSMENTS
 create table if not exists public.job_assessments (
   id uuid primary key default gen_random_uuid(),
   job_id uuid not null unique references public.jobs(id) on delete cascade,
@@ -321,7 +322,7 @@ create table if not exists public.interview_kits (
   updated_at timestamptz not null default now()
 );
 
--- 8. CUSTOM ENTERPRISE INQUIRIES (Alerts Owner Immediately)
+-- 8. CUSTOM ENTERPRISE INQUIRIES
 create table if not exists public.enterprise_inquiries (
   id uuid primary key default gen_random_uuid(),
   employer_id uuid references public.profiles(id) on delete set null,
@@ -382,7 +383,7 @@ create table if not exists public.outreach_suppressions (
 create index if not exists idx_outreach_suppressions_email on public.outreach_suppressions(lower(email));
 create index if not exists idx_outreach_suppressions_phone on public.outreach_suppressions(phone);
 
--- 10. COMPANY TALENT POOL DROP-BOX & CANDIDATE ALERTS
+-- 10. COMPANY TALENT POOL DROP-BOX
 create table if not exists public.talent_pool_leads (
   id uuid primary key default gen_random_uuid(),
   company_id uuid references public.companies(id) on delete cascade,
