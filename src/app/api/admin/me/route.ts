@@ -10,6 +10,7 @@ export async function GET(req: Request) {
       return NextResponse.json({
         authenticated: false,
         isAdmin: false,
+        isOwner: false,
         role: null,
         email: '',
       });
@@ -18,6 +19,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       authenticated: true,
       isAdmin: ctx.isAdmin,
+      isOwner: ctx.isOwner,
       role: ctx.role,
       email: ctx.email,
       v3SchemaReady: ctx.v3SchemaReady,
@@ -26,6 +28,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       authenticated: false,
       isAdmin: false,
+      isOwner: false,
       role: null,
       email: '',
     });

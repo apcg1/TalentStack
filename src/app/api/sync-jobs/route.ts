@@ -1,323 +1,639 @@
 import { NextResponse } from 'next/server';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { createClient } from '@supabase/supabase-js';
+import { getRuntimeEnv, type RuntimeEnv } from '@/lib/env';
+import { getSessionAdminContext, recordAdminAudit } from '@/lib/security/admin';
+import { loadSyndicationConfig, type SyndicationConfig } from '@/lib/ai/config';
+import {
+  isStrictUsLocation,
+  normalizeUsJobLocation,
+  stripHtmlToText,
+} from '@/lib/jobs/usa';
+import { sanitizeExternalHttpUrl, timingSafeEqualStrings } from '@/lib/security/tokens';
 
 export const dynamic = 'force-dynamic';
 
-interface SyncJobRow {
-  employer_id: null;
-  company_id: null;
+interface CandidateFeedJob {
+  sourceName: string;
   title: string;
-  company_name: string;
+  companyName: string;
+  companyLogoUrl: string | null;
   location: string;
-  work_mode: 'remote' | 'hybrid' | 'onsite';
-  employment_type: string;
-  salary_range: string | null;
-  salary_min: number | null;
-  salary_max: number | null;
+  workMode: 'onsite' | 'hybrid' | 'remote';
+  employmentType: string;
+  salaryRange: string | null;
   description: string;
-  required_skills: string[];
-  status: 'open';
-  is_external: true;
-  external_source: string;
-  external_id: string;
-  external_apply_url: string;
-  expires_at: string;
+  requiredSkills: string[];
+  externalApplyUrl: string;
 }
 
-interface RemotiveJobItem {
-  id?: number | string;
-  title?: string;
-  company_name?: string;
-  candidate_required_location?: string;
-  job_type?: string;
-  salary?: string;
-  description?: string;
-  tags?: unknown[];
-  url?: string;
+function parseList(csv: string, sep: RegExp): string[] {
+  return csv
+    .split(sep)
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
-interface ArbeitnowJobItem {
-  slug?: string;
-  title?: string;
-  company_name?: string;
-  location?: string;
-  remote?: boolean;
-  description?: string;
-  tags?: unknown[];
-  url?: string;
+function matchesKeywords(text: string, keywords: string[]): boolean {
+  if (keywords.length === 0) return true;
+  const lower = text.toLowerCase();
+  return keywords.some((kw) => lower.includes(kw.toLowerCase()));
 }
 
-function stripHtml(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<\/li>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+async function fetchAdzunaUs(
+  env: RuntimeEnv,
+  cfg: SyndicationConfig,
+  locations: string[],
+  keywords: string[]
+): Promise<{ jobs: CandidateFeedJob[]; rejectedNonUs: number }> {
+  const jobs: CandidateFeedJob[] = [];
+  let rejectedNonUs = 0;
+  if (!cfg.enableAdzunaUs || !env.adzunaAppId || !env.adzunaAppKey) {
+    return { jobs, rejectedNonUs };
+  }
+
+  const queries = locations.filter((l) => !/united states|^usa?$/i.test(l)).slice(0, 3);
+  const targetLocs = queries.length > 0 ? queries : ['New Jersey', 'New York'];
+  const whatOr = keywords.slice(0, 3).join(' ');
+
+  for (const whereLoc of targetLocs) {
+    try {
+      const params = new URLSearchParams({
+        app_id: env.adzunaAppId,
+        app_key: env.adzunaAppKey,
+        results_per_page: '12',
+        where: whereLoc,
+      });
+      if (whatOr) params.set('what_or', whatOr);
+
+      const res = await fetch(
+        `https://api.adzuna.com/v1/api/jobs/us/search/1?${params.toString()}`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (!res.ok) continue;
+
+      const data = (await res.json()) as {
+        results?: Array<{
+          title?: string;
+          description?: string;
+          redirect_url?: string;
+          salary_min?: number;
+          salary_max?: number;
+          contract_time?: string;
+          company?: { display_name?: string };
+          location?: { display_name?: string; area?: string[] };
+          category?: { label?: string };
+        }>;
+      };
+
+      for (const item of data.results || []) {
+        const applyUrl = sanitizeExternalHttpUrl(item.redirect_url);
+        if (!applyUrl) continue;
+
+        const area = Array.isArray(item.location?.area) ? item.location!.area! : [];
+        const rawLoc = item.location?.display_name || area.slice(-2).join(', ') || whereLoc;
+        const salary =
+          item.salary_min && item.salary_max
+            ? `$${Math.round(item.salary_min).toLocaleString()}–$${Math.round(item.salary_max).toLocaleString()}/yr`
+            : null;
+
+        const cleanLoc = normalizeUsJobLocation(rawLoc, false, salary);
+        if (!cleanLoc) {
+          rejectedNonUs++;
+          continue;
+        }
+
+        const isRemote = /remote/i.test(`${item.title || ''} ${cleanLoc}`);
+        if (isRemote && !cfg.allowUsRemote) continue;
+
+        jobs.push({
+          sourceName: 'Adzuna US',
+          title: stripHtmlToText(item.title || 'Open Position').slice(0, 140),
+          companyName: (item.company?.display_name || 'US Hiring Partner').trim().slice(0, 120),
+          companyLogoUrl: null,
+          location: cleanLoc,
+          workMode: isRemote ? 'remote' : 'onsite',
+          employmentType: item.contract_time === 'part_time' ? 'PART_TIME' : 'FULL_TIME',
+          salaryRange: salary,
+          description: stripHtmlToText(item.description || '').slice(0, 4500),
+          requiredSkills: item.category?.label ? [item.category.label.replace(/ Jobs$/i, '')] : [],
+          externalApplyUrl: applyUrl,
+        });
+      }
+    } catch {
+      // continue
+    }
+  }
+  return { jobs, rejectedNonUs };
 }
 
-function mapEmploymentType(raw?: string): string {
-  const val = (raw || '').toLowerCase();
-  if (val.includes('part')) return 'PART_TIME';
-  if (val.includes('contract') || val.includes('freelance')) return 'CONTRACTOR';
-  if (val.includes('intern')) return 'INTERN';
-  if (val.includes('temp')) return 'TEMPORARY';
-  return 'FULL_TIME';
+async function fetchJoobleUs(
+  env: RuntimeEnv,
+  cfg: SyndicationConfig,
+  locations: string[],
+  keywords: string[]
+): Promise<{ jobs: CandidateFeedJob[]; rejectedNonUs: number }> {
+  const jobs: CandidateFeedJob[] = [];
+  let rejectedNonUs = 0;
+  if (!cfg.enableJoobleUs || !env.joobleApiKey) {
+    return { jobs, rejectedNonUs };
+  }
+
+  const targetLocs = locations.slice(0, 3);
+  const searchLocs = targetLocs.length > 0 ? targetLocs : ['Newark, NJ', 'New York, NY'];
+  const kwQuery = keywords.slice(0, 4).join(' OR ') || 'Operations Manager';
+
+  for (const locQuery of searchLocs) {
+    try {
+      const res = await fetch(`https://jooble.org/api/${encodeURIComponent(env.joobleApiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keywords: kwQuery, location: locQuery, page: '1' }),
+      });
+      if (!res.ok) continue;
+
+      const data = (await res.json()) as {
+        jobs?: Array<{
+          title?: string;
+          location?: string;
+          snippet?: string;
+          salary?: string;
+          link?: string;
+          company?: string;
+          type?: string;
+        }>;
+      };
+
+      for (const item of data.jobs || []) {
+        const applyUrl = sanitizeExternalHttpUrl(item.link);
+        if (!applyUrl) continue;
+
+        const rawSalary = item.salary?.trim() || null;
+        const cleanLoc = normalizeUsJobLocation(item.location || locQuery, false, rawSalary);
+        if (!cleanLoc) {
+          rejectedNonUs++;
+          continue;
+        }
+
+        const isRemote = /remote/i.test(`${item.title || ''} ${cleanLoc}`);
+        if (isRemote && !cfg.allowUsRemote) continue;
+
+        jobs.push({
+          sourceName: 'Jooble US',
+          title: stripHtmlToText(item.title || 'Open Position').slice(0, 140),
+          companyName: (item.company || 'US Hiring Partner').trim().slice(0, 120),
+          companyLogoUrl: null,
+          location: cleanLoc,
+          workMode: isRemote ? 'remote' : 'onsite',
+          employmentType: /part/i.test(item.type || '') ? 'PART_TIME' : 'FULL_TIME',
+          salaryRange: rawSalary,
+          description: stripHtmlToText(item.snippet || '').slice(0, 4500),
+          requiredSkills: [],
+          externalApplyUrl: applyUrl,
+        });
+      }
+    } catch {
+      // continue
+    }
+  }
+  return { jobs, rejectedNonUs };
 }
 
-function parseSalaryBounds(salaryText?: string): { min: number | null; max: number | null } {
-  if (!salaryText) return { min: null, max: null };
-  const matches = salaryText.match(/\$?\s?(\d{2,3})(?:,(\d{3})|k)/gi);
-  if (!matches || matches.length === 0) return { min: null, max: null };
+async function fetchUsajobs(
+  env: RuntimeEnv,
+  cfg: SyndicationConfig,
+  locations: string[],
+  keywords: string[]
+): Promise<{ jobs: CandidateFeedJob[]; rejectedNonUs: number }> {
+  const jobs: CandidateFeedJob[] = [];
+  let rejectedNonUs = 0;
+  if (!cfg.enableUsajobs || !env.usajobsApiKey) {
+    return { jobs, rejectedNonUs };
+  }
 
-  const numbers = matches
-    .map((token) => {
-      const lower = token.toLowerCase().replace(/[$,\s]/g, '');
-      if (lower.endsWith('k')) return Number(lower.slice(0, -1)) * 1000;
-      return Number(lower);
-    })
-    .filter((n) => Number.isFinite(n) && n >= 20000 && n <= 1000000);
+  try {
+    const params = new URLSearchParams({
+      Keyword: keywords[0] || 'Operations',
+      LocationName: locations[0] || 'New Jersey',
+      ResultsPerPage: '15',
+    });
 
-  if (numbers.length === 0) return { min: null, max: null };
-  return {
-    min: Math.min(...numbers),
-    max: Math.max(...numbers),
-  };
+    const res = await fetch(`https://data.usajobs.gov/api/search?${params.toString()}`, {
+      headers: {
+        'Authorization-Key': env.usajobsApiKey,
+        'User-Agent': env.usajobsUserAgent || env.ownerEmail,
+        Host: 'data.usajobs.gov',
+      },
+    });
+    if (!res.ok) return { jobs, rejectedNonUs };
+
+    const data = (await res.json()) as {
+      SearchResult?: {
+        SearchResultItems?: Array<{
+          MatchedObjectDescriptor?: {
+            PositionTitle?: string;
+            OrganizationName?: string;
+            PositionURI?: string;
+            PositionLocationDisplay?: string;
+            PositionRemuneration?: Array<{ MinimumRange?: string; MaximumRange?: string }>;
+            UserArea?: { Details?: { JobSummary?: string } };
+          };
+        }>;
+      };
+    };
+
+    for (const wrapper of data.SearchResult?.SearchResultItems || []) {
+      const desc = wrapper.MatchedObjectDescriptor;
+      if (!desc) continue;
+      const applyUrl = sanitizeExternalHttpUrl(desc.PositionURI);
+      if (!applyUrl) continue;
+
+      const cleanLoc = normalizeUsJobLocation(desc.PositionLocationDisplay || 'United States', false);
+      if (!cleanLoc) {
+        rejectedNonUs++;
+        continue;
+      }
+
+      const rem = desc.PositionRemuneration?.[0];
+      const salary =
+        rem?.MinimumRange && rem?.MaximumRange
+          ? `$${Number(rem.MinimumRange).toLocaleString()}–$${Number(rem.MaximumRange).toLocaleString()}/yr`
+          : null;
+
+      jobs.push({
+        sourceName: 'USAJOBS',
+        title: (desc.PositionTitle || 'Open Position').trim().slice(0, 140),
+        companyName: (desc.OrganizationName || 'U.S. Agency').trim().slice(0, 120),
+        companyLogoUrl: null,
+        location: cleanLoc,
+        workMode: /remote/i.test(cleanLoc) ? 'remote' : 'onsite',
+        employmentType: 'FULL_TIME',
+        salaryRange: salary,
+        description: stripHtmlToText(desc.UserArea?.Details?.JobSummary || '').slice(0, 4500),
+        requiredSkills: [],
+        externalApplyUrl: applyUrl,
+      });
+    }
+  } catch {
+    // ignore
+  }
+  return { jobs, rejectedNonUs };
 }
 
-function readEnvString(envObj: Record<string, unknown>, key: string): string | undefined {
-  const val = envObj[key] ?? process.env[key];
-  return typeof val === 'string' && val.trim() ? val.trim() : undefined;
+async function fetchTheMuseUs(
+  cfg: SyndicationConfig,
+  locations: string[],
+  keywords: string[]
+): Promise<{ jobs: CandidateFeedJob[]; rejectedNonUs: number }> {
+  const jobs: CandidateFeedJob[] = [];
+  let rejectedNonUs = 0;
+  if (!cfg.enableTheMuseUs) return { jobs, rejectedNonUs };
+
+  try {
+    const url = new URL('https://www.themuse.com/api/public/jobs');
+    url.searchParams.set('page', '1');
+    for (const loc of locations.filter((l) => l.includes(',')).slice(0, 4)) {
+      url.searchParams.append('location', loc);
+    }
+
+    const res = await fetch(url.toString(), {
+      headers: { Accept: 'application/json', 'User-Agent': 'TalentStack-US-Sync/2.2' },
+    });
+
+    let results: Array<{
+      name?: string;
+      contents?: string;
+      refs?: { landing_page?: string };
+      company?: { name?: string };
+      locations?: Array<{ name?: string }>;
+      categories?: Array<{ name?: string }>;
+    }> = [];
+
+    if (res.ok) {
+      const data = (await res.json()) as { results?: typeof results };
+      results = data.results || [];
+    }
+
+    if (results.length < 6) {
+      const broadRes = await fetch('https://www.themuse.com/api/public/jobs?page=1', {
+        headers: { Accept: 'application/json', 'User-Agent': 'TalentStack-US-Sync/2.2' },
+      });
+      if (broadRes.ok) {
+        const broadData = (await broadRes.json()) as { results?: typeof results };
+        results = [...results, ...(broadData.results || [])];
+      }
+    }
+
+    for (const item of results) {
+      const applyUrl = sanitizeExternalHttpUrl(item.refs?.landing_page);
+      if (!applyUrl) continue;
+
+      const locNames = (item.locations || []).map((l) => (l.name || '').trim()).filter(Boolean);
+      const validUsLoc = locNames
+        .map((ln) => normalizeUsJobLocation(ln, false))
+        .find((ln): ln is string => Boolean(ln));
+
+      if (!validUsLoc) {
+        rejectedNonUs++;
+        continue;
+      }
+
+      const isRemote = /remote/i.test(validUsLoc);
+      if (isRemote && !cfg.allowUsRemote) continue;
+
+      const cats = (item.categories || []).map((c) => (c.name || '').trim()).filter(Boolean);
+      const plainDesc = stripHtmlToText(item.contents || '').slice(0, 4500);
+      if (plainDesc.length < 40) continue;
+
+      if (jobs.length >= 10 && !matchesKeywords(`${item.name || ''} ${cats.join(' ')}`, keywords)) {
+        continue;
+      }
+
+      jobs.push({
+        sourceName: 'The Muse US',
+        title: (item.name || 'Open Position').trim().slice(0, 140),
+        companyName: (item.company?.name || 'US Employer').trim().slice(0, 120),
+        companyLogoUrl: null,
+        location: validUsLoc,
+        workMode: isRemote ? 'remote' : 'onsite',
+        employmentType: 'FULL_TIME',
+        salaryRange: null,
+        description: plainDesc,
+        requiredSkills: cats.slice(0, 4),
+        externalApplyUrl: applyUrl,
+      });
+    }
+  } catch {
+    // ignore
+  }
+  return { jobs, rejectedNonUs };
+}
+
+async function fetchRemotiveUsOnly(
+  cfg: SyndicationConfig,
+  keywords: string[]
+): Promise<{ jobs: CandidateFeedJob[]; rejectedNonUs: number }> {
+  const jobs: CandidateFeedJob[] = [];
+  let rejectedNonUs = 0;
+  if (!cfg.enableRemotiveUs || !cfg.allowUsRemote) return { jobs, rejectedNonUs };
+
+  try {
+    const res = await fetch('https://remotive.com/api/remote-jobs?limit=80', {
+      headers: { Accept: 'application/json', 'User-Agent': 'TalentStack-US-Sync/2.2' },
+    });
+    if (!res.ok) return { jobs, rejectedNonUs };
+
+    const data = (await res.json()) as {
+      jobs?: Array<{
+        title?: string;
+        company_name?: string;
+        company_logo?: string;
+        category?: string;
+        tags?: string[];
+        job_type?: string;
+        candidate_required_location?: string;
+        salary?: string;
+        description?: string;
+        url?: string;
+      }>;
+    };
+
+    for (const item of data.jobs || []) {
+      const applyUrl = sanitizeExternalHttpUrl(item.url);
+      if (!applyUrl) continue;
+
+      const rawReqLoc = (item.candidate_required_location || '').trim();
+      const rawSalary = (item.salary || '').trim() || null;
+
+      // Positive US allowlist rejects "Worldwide", "Anywhere", "Europe", "UK", "USA / Canada", etc.
+      const cleanUsLoc = normalizeUsJobLocation(rawReqLoc, false, rawSalary);
+      if (!cleanUsLoc) {
+        rejectedNonUs++;
+        continue;
+      }
+
+      const tags = Array.isArray(item.tags)
+        ? item.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 5)
+        : [];
+      if (item.category && tags.length === 0) tags.push(item.category);
+
+      if (jobs.length >= 8 && !matchesKeywords(`${item.title || ''} ${tags.join(' ')}`, keywords)) {
+        continue;
+      }
+
+      const plainDesc = stripHtmlToText(item.description || '').slice(0, 4500);
+      if (plainDesc.length < 40) continue;
+
+      jobs.push({
+        sourceName: 'Remotive US-Only',
+        title: (item.title || 'Remote US Role').trim().slice(0, 140),
+        companyName: (item.company_name || 'US Hiring Partner').trim().slice(0, 120),
+        companyLogoUrl: sanitizeExternalHttpUrl(item.company_logo),
+        location:
+          cleanUsLoc === 'Remote (United States)' ? cleanUsLoc : `${cleanUsLoc} (US Remote)`,
+        workMode: 'remote',
+        employmentType:
+          item.job_type === 'part_time'
+            ? 'PART_TIME'
+            : item.job_type === 'contract'
+              ? 'CONTRACTOR'
+              : 'FULL_TIME',
+        salaryRange: rawSalary,
+        description: plainDesc,
+        requiredSkills: tags,
+        externalApplyUrl: applyUrl,
+      });
+    }
+  } catch {
+    // ignore
+  }
+  return { jobs, rejectedNonUs };
 }
 
 async function runSync(req: Request) {
   try {
-    let cfEnv: Record<string, unknown> = {};
-    try {
-      const ctx = await getCloudflareContext({ async: true });
-      cfEnv = (ctx.env || {}) as unknown as Record<string, unknown>;
-    } catch {
-      cfEnv = {};
+    const reqUrl = new URL(req.url);
+    const env = await getRuntimeEnv(reqUrl.origin);
+
+    const bearer = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+    const querySecret = (reqUrl.searchParams.get('secret') || '').trim();
+    const providedSecret = bearer || querySecret;
+
+    const isCronAuth =
+      Boolean(env.syncSecret && providedSecret) &&
+      timingSafeEqualStrings(env.syncSecret, providedSecret);
+
+    let actorEmail = 'cron-scheduler';
+
+    if (!isCronAuth) {
+      const ctx = await getSessionAdminContext(reqUrl.origin);
+      if (!ctx.isAuthenticated || !ctx.isOwner) {
+        return NextResponse.json(
+          { error: 'Unauthorized: Only the platform owner or SYNC_SECRET may run job syndication.' },
+          { status: 401 }
+        );
+      }
+      actorEmail = ctx.email;
     }
 
-    const syncSecret = readEnvString(cfEnv, 'SYNC_SECRET');
-    const serviceKey = readEnvString(cfEnv, 'SUPABASE_SERVICE_ROLE_KEY');
-    const supabaseUrl = readEnvString(cfEnv, 'NEXT_PUBLIC_SUPABASE_URL');
-
-    const url = new URL(req.url);
-    const authHeader = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim();
-    const querySecret = url.searchParams.get('secret')?.trim();
-    const providedSecret = authHeader || querySecret;
-
-    if (!syncSecret || providedSecret !== syncSecret) {
-      return NextResponse.json(
-        { error: 'Unauthorized: SYNC_SECRET is missing or does not match.' },
-        { status: 401 }
-      );
+    if (!env.supabaseUrl || !env.supabaseServiceRoleKey) {
+      return NextResponse.json({ error: 'Missing Supabase service credentials.' }, { status: 500 });
     }
 
-    if (!supabaseUrl || !serviceKey) {
-      return NextResponse.json(
-        {
-          error:
-            'Missing SUPABASE_SERVICE_ROLE_KEY in Cloudflare Settings -> Variables and Secrets.',
-        },
-        { status: 500 }
-      );
-    }
-
-    const supabase = createClient(supabaseUrl, serviceKey, {
+    const adminDb = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
       auth: { persistSession: false },
     });
 
-    const limitParam = Math.min(40, Math.max(5, Number(url.searchParams.get('limit')) || 20));
-    const collectedRows: SyncJobRow[] = [];
-    const sourceDiagnostics: Record<string, string | number> = {};
-    const expiresAt = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const cfg = await loadSyndicationConfig(env);
+    const limitParam = Number(reqUrl.searchParams.get('limit') || 0);
+    const maxToInsert = limitParam > 0 ? Math.min(60, limitParam) : cfg.maxJobsPerSync;
 
-    try {
-      const remotiveRes = await fetch(
-        `https://remotive.com/api/remote-jobs?limit=${limitParam}`,
-        {
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'Mozilla/5.0 (compatible; TalentStackBot/1.0)',
-          },
-        }
-      );
-
-      if (!remotiveRes.ok) {
-        sourceDiagnostics.remotive = `HTTP ${remotiveRes.status}`;
-      } else {
-        const data = (await remotiveRes.json()) as { jobs?: RemotiveJobItem[] };
-        const items = (data.jobs || []).slice(0, limitParam);
-        sourceDiagnostics.remotive = items.length;
-
-        for (const job of items) {
-          if (!job.id || !job.title || !job.company_name || !job.url) continue;
-          const bounds = parseSalaryBounds(job.salary);
-          const skills = Array.isArray(job.tags)
-            ? job.tags.filter((t): t is string => typeof t === 'string').slice(0, 8)
-            : [];
-
-          collectedRows.push({
-            employer_id: null,
-            company_id: null,
-            title: String(job.title).trim(),
-            company_name: String(job.company_name).trim(),
-            location: String(job.candidate_required_location || 'Remote').trim(),
-            work_mode: 'remote',
-            employment_type: mapEmploymentType(job.job_type),
-            salary_range: job.salary ? String(job.salary).trim() : null,
-            salary_min: bounds.min,
-            salary_max: bounds.max,
-            description: stripHtml(String(job.description || '')).slice(0, 8000),
-            required_skills: skills,
-            status: 'open',
-            is_external: true,
-            external_source: 'remotive',
-            external_id: String(job.id),
-            external_apply_url: String(job.url),
-            expires_at: expiresAt,
-          });
-        }
-      }
-    } catch (err: unknown) {
-      sourceDiagnostics.remotive =
-        err instanceof Error ? err.message : 'Remotive fetch failed';
-    }
-
-    if (collectedRows.length < limitParam) {
-      try {
-        const arbeitRes = await fetch('https://www.arbeitnow.com/api/job-board-api', {
-          headers: {
-            Accept: 'application/json',
-            'User-Agent': 'Mozilla/5.0 (compatible; TalentStackBot/1.0)',
-          },
-        });
-
-        if (!arbeitRes.ok) {
-          sourceDiagnostics.arbeitnow = `HTTP ${arbeitRes.status}`;
-        } else {
-          const data = (await arbeitRes.json()) as { data?: ArbeitnowJobItem[] };
-          const needed = limitParam - collectedRows.length;
-          const items = (data.data || []).slice(0, needed);
-          sourceDiagnostics.arbeitnow = items.length;
-
-          for (const job of items) {
-            if (!job.slug || !job.title || !job.company_name || !job.url) continue;
-            const skills = Array.isArray(job.tags)
-              ? job.tags.filter((t): t is string => typeof t === 'string').slice(0, 8)
-              : [];
-
-            collectedRows.push({
-              employer_id: null,
-              company_id: null,
-              title: String(job.title).trim(),
-              company_name: String(job.company_name).trim(),
-              location: String(job.location || (job.remote ? 'Remote' : 'Flexible')).trim(),
-              work_mode: job.remote ? 'remote' : 'onsite',
-              employment_type: 'FULL_TIME',
-              salary_range: null,
-              salary_min: null,
-              salary_max: null,
-              description: stripHtml(String(job.description || '')).slice(0, 8000),
-              required_skills: skills,
-              status: 'open',
-              is_external: true,
-              external_source: 'arbeitnow',
-              external_id: String(job.slug),
-              external_apply_url: String(job.url),
-              expires_at: expiresAt,
-            });
-          }
-        }
-      } catch (err: unknown) {
-        sourceDiagnostics.arbeitnow =
-          err instanceof Error ? err.message : 'Arbeitnow fetch failed';
-      }
-    }
-
-    if (collectedRows.length === 0) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: 'No jobs returned from external sources.',
-          sources: sourceDiagnostics,
-        },
-        { status: 502 }
-      );
-    }
-
-    const uniqueMap = new Map<string, SyncJobRow>();
-    for (const row of collectedRows) {
-      uniqueMap.set(`${row.external_source}:${row.external_id}`, row);
-    }
-    const uniqueRows = Array.from(uniqueMap.values());
-
-    const externalIds = uniqueRows.map((r) => r.external_id);
-    const { data: existingRows, error: lookupError } = await supabase
+    // 1. Purge any existing non-US external jobs in Supabase
+    let purgedNonUsCount = 0;
+    const { data: existingExternal } = await adminDb
       .from('jobs')
-      .select('external_source, external_id')
-      .in('external_id', externalIds);
+      .select('id, title, company_name, location, salary_range, external_apply_url, external_url')
+      .eq('is_external', true)
+      .limit(1000);
 
-    if (lookupError) {
-      return NextResponse.json(
-        { error: `Supabase lookup error: ${lookupError.message}` },
-        { status: 500 }
-      );
+    const existingUrlSet = new Set<string>();
+    const existingTitleCompanySet = new Set<string>();
+    const nonUsIds: string[] = [];
+
+    for (const row of existingExternal || []) {
+      const validUs = isStrictUsLocation(row.location, row.salary_range);
+      if (!validUs && cfg.autoPurgeNonUsOnSync) {
+        nonUsIds.push(String(row.id));
+        continue;
+      }
+      const u = row.external_apply_url || row.external_url;
+      if (typeof u === 'string' && u.trim()) existingUrlSet.add(u.trim().toLowerCase());
+      const key = `${String(row.title || '').toLowerCase()}|${String(row.company_name || '').toLowerCase()}`;
+      existingTitleCompanySet.add(key);
     }
 
-    const existingKeys = new Set(
-      (existingRows || []).map(
-        (r: { external_source: string | null; external_id: string | null }) =>
-          `${r.external_source}:${r.external_id}`
-      )
-    );
+    if (nonUsIds.length > 0) {
+      const { error: delErr } = await adminDb
+        .from('jobs')
+        .delete()
+        .in('id', nonUsIds)
+        .eq('is_external', true);
+      if (!delErr) purgedNonUsCount = nonUsIds.length;
+    }
 
-    const newRows = uniqueRows.filter(
-      (row) => !existingKeys.has(`${row.external_source}:${row.external_id}`)
-    );
+    if (!cfg.inboundEnabled) {
+      return NextResponse.json({
+        ok: true,
+        inboundEnabled: false,
+        inserted: 0,
+        purgedNonUsCount,
+      });
+    }
 
-    if (newRows.length > 0) {
-      const { error: insertError } = await supabase.from('jobs').insert(newRows);
-      if (insertError) {
-        return NextResponse.json(
-          { error: `Supabase insert error: ${insertError.message}` },
-          { status: 500 }
-        );
+    const locations = parseList(cfg.targetStatesAndCitiesCsv, /[;\n]+/);
+    const keywords = parseList(cfg.targetKeywordsCsv, /[,;\n]+/);
+
+    const [adzuna, jooble, usajobs, muse, remotive] = await Promise.all([
+      fetchAdzunaUs(env, cfg, locations, keywords),
+      fetchJoobleUs(env, cfg, locations, keywords),
+      fetchUsajobs(env, cfg, locations, keywords),
+      fetchTheMuseUs(cfg, locations, keywords),
+      fetchRemotiveUsOnly(cfg, keywords),
+    ]);
+
+    const rejectedNonUsCount =
+      adzuna.rejectedNonUs +
+      jooble.rejectedNonUs +
+      usajobs.rejectedNonUs +
+      muse.rejectedNonUs +
+      remotive.rejectedNonUs;
+
+    const pooled: CandidateFeedJob[] = [
+      ...adzuna.jobs,
+      ...jooble.jobs,
+      ...usajobs.jobs,
+      ...muse.jobs,
+      ...remotive.jobs,
+    ];
+
+    const insertedBySource: Record<string, number> = {};
+    let insertedCount = 0;
+    const expiresIso = new Date(Date.now() + 30 * 86_400_000).toISOString();
+
+    for (const item of pooled) {
+      if (insertedCount >= maxToInsert) break;
+      if (!isStrictUsLocation(item.location, item.salaryRange)) continue;
+
+      const urlLower = item.externalApplyUrl.toLowerCase();
+      const titleCompKey = `${item.title.toLowerCase()}|${item.companyName.toLowerCase()}`;
+      if (existingUrlSet.has(urlLower) || existingTitleCompanySet.has(titleCompKey)) continue;
+
+      const baseRow: Record<string, unknown> = {
+        title: item.title,
+        company_name: item.companyName,
+        company_logo_url: item.companyLogoUrl,
+        location: item.location,
+        work_mode: item.workMode,
+        employment_type: item.employmentType,
+        salary_range: item.salaryRange,
+        description: item.description,
+        required_skills: item.requiredSkills,
+        external_apply_url: item.externalApplyUrl,
+        external_url: item.externalApplyUrl,
+        is_external: true,
+        is_featured: false,
+        assessment_enabled: false,
+        logic_enabled: false,
+        hunt_mode: 'off',
+        status: 'open',
+        expires_at: expiresIso,
+      };
+
+      let { error: insErr } = await adminDb.from('jobs').insert({
+        ...baseRow,
+        external_source: item.sourceName,
+      });
+
+      if (insErr && insErr.message.includes('external_source')) {
+        const retry = await adminDb.from('jobs').insert(baseRow);
+        insErr = retry.error;
+      }
+
+      if (!insErr) {
+        existingUrlSet.add(urlLower);
+        existingTitleCompanySet.add(titleCompKey);
+        insertedCount++;
+        insertedBySource[item.sourceName] = (insertedBySource[item.sourceName] || 0) + 1;
       }
     }
+
+    await recordAdminAudit(adminDb, {
+      adminId: null,
+      adminEmail: actorEmail,
+      action: 'sync_us_inbound_jobs',
+      targetInfo: `Inserted ${insertedCount} US jobs • Purged ${purgedNonUsCount} non-US`,
+      metadata: { insertedBySource, rejectedNonUsCount, purgedNonUsCount },
+    });
 
     return NextResponse.json({
       ok: true,
-      inserted: newRows.length,
-      already_existed: uniqueRows.length - newRows.length,
-      sources: sourceDiagnostics,
-      timestamp: new Date().toISOString(),
+      strictUsaOnly: true,
+      inserted: insertedCount,
+      insertedBySource,
+      rejectedNonUsCount,
+      purgedNonUsCount,
     });
   } catch (err: unknown) {
-    console.error('Sync jobs fatal error:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Unexpected sync failure.' },
+      { error: err instanceof Error ? err.message : 'US job sync failed.' },
       { status: 500 }
     );
   }
 }
 
-export async function GET(req: Request) {
+export async function POST(req: Request) {
   return runSync(req);
 }
 
-export async function POST(req: Request) {
+export async function GET(req: Request) {
   return runSync(req);
 }

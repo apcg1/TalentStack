@@ -6,8 +6,12 @@ import {
   Activity,
   AlertTriangle,
   Brain,
+  Briefcase,
   CheckCircle2,
   Copy,
+  ExternalLink,
+  Flag,
+  Globe,
   KeyRound,
   Loader2,
   Lock,
@@ -16,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   Rocket,
+  Rss,
   Search,
   Settings,
   ShieldAlert,
@@ -32,14 +37,17 @@ import {
   DEFAULT_AI_CONFIG,
   DEFAULT_GENERAL_SETTINGS,
   DEFAULT_LAUNCH_CHECKLIST,
+  DEFAULT_SYNDICATION_CONFIG,
   type AiEngineConfig,
   type AiTaskType,
   type AiTrainingExample,
   type LaunchChecklistState,
   type PlatformGeneralSettings,
+  type SyndicationConfig,
 } from '@/lib/ai/config';
 import type { AdminUserRecord } from '@/app/api/admin/users/route';
 import type { DiagnosticCheckResult } from '@/app/api/admin/diagnostics/route';
+import type { AdminModeratedJob } from '@/app/api/admin/jobs/route';
 
 interface Props {
   initialAuthenticated: boolean;
@@ -82,7 +90,7 @@ export default function AdminCommandCenterClient({
   const [gateMessage, setGateMessage] = useState('');
 
   // Active Console Tab
-  const [activeTab, setActiveTab] = useState<'users' | 'ai' | 'diagnostics' | 'settings'>('users');
+  const [activeTab, setActiveTab] = useState<'users' | 'moderation' | 'syndication' | 'ai' | 'diagnostics' | 'settings'>('syndication');
   const [toast, setToast] = useState('');
   const [errorBanner, setErrorBanner] = useState('');
 
@@ -107,6 +115,7 @@ export default function AdminCommandCenterClient({
   const [editAutoRenew, setEditAutoRenew] = useState(true);
   const [editExtend30, setEditExtend30] = useState(false);
   const [newDirectPassword, setNewDirectPassword] = useState('');
+  const [userWarnReason, setUserWarnReason] = useState('');
   const [generatedResetLink, setGeneratedResetLink] = useState('');
   const [userActionBusy, setUserActionBusy] = useState(false);
 
@@ -189,10 +198,39 @@ export default function AdminCommandCenterClient({
     useState<PlatformGeneralSettings>(DEFAULT_GENERAL_SETTINGS);
   const [launchChecklist, setLaunchChecklist] =
     useState<LaunchChecklistState>(DEFAULT_LAUNCH_CHECKLIST);
+  const [syndicationConfig, setSyndicationConfig] =
+    useState<SyndicationConfig>(DEFAULT_SYNDICATION_CONFIG);
+  const [savingSyndication, setSavingSyndication] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const [syncResultBanner, setSyncResultBanner] = useState('');
+
+  // MODERATION TAB STATE
+  const [modJobs, setModJobs] = useState<AdminModeratedJob[]>([]);
+  const [modCounts, setModCounts] = useState({
+    total: 0,
+    directOpen: 0,
+    externalOpen: 0,
+    flagged: 0,
+    warned: 0,
+    removed: 0,
+    nonUs: 0,
+  });
+  const [modLoading, setModLoading] = useState(false);
+  const [modSearch, setModSearch] = useState('');
+  const [modFilter, setModFilter] = useState<
+    'all' | 'direct' | 'external' | 'flagged' | 'removed' | 'non_us'
+  >('all');
+  const [selectedModJob, setSelectedModJob] = useState<AdminModeratedJob | null>(null);
+  const [modReason, setModReason] = useState('');
+  const [modActionBusy, setModActionBusy] = useState(false);
+
   const [liveEnvFlags, setLiveEnvFlags] = useState<{
     hasSquareApplicationId: boolean;
     hasSquareAccessToken: boolean;
     hasResendApiKey: boolean;
+    hasAdzunaKeys?: boolean;
+    hasJoobleKey?: boolean;
+    hasUsajobsKey?: boolean;
     resendFromEmail: string;
     siteUrl: string;
     isCustomDomain: boolean;
@@ -222,10 +260,26 @@ export default function AdminCommandCenterClient({
       if (!res.ok) return;
       if (data.settings) setGeneralSettings(data.settings);
       if (data.aiConfig) setAiConfig(data.aiConfig);
+      if (data.syndicationConfig) setSyndicationConfig(data.syndicationConfig);
       if (data.launchChecklist) setLaunchChecklist(data.launchChecklist);
       if (data.liveEnvFlags) setLiveEnvFlags(data.liveEnvFlags);
     } catch {
       // ignore initial settings load error
+    }
+  }, []);
+
+  const loadModeratedJobs = useCallback(async () => {
+    setModLoading(true);
+    try {
+      const res = await fetch('/api/admin/jobs', { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) return;
+      setModJobs(data.jobs || []);
+      if (data.counts) setModCounts(data.counts);
+    } catch {
+      // ignore
+    } finally {
+      setModLoading(false);
     }
   }, []);
 
@@ -264,10 +318,11 @@ export default function AdminCommandCenterClient({
   useEffect(() => {
     if (!isAdmin) return;
     void loadUsers();
+    void loadModeratedJobs();
     void loadSettingsAndLaunch();
     void loadAiStudio();
     void runDiagnostics();
-  }, [isAdmin, loadUsers, loadSettingsAndLaunch, loadAiStudio, runDiagnostics]);
+  }, [isAdmin, loadUsers, loadModeratedJobs, loadSettingsAndLaunch, loadAiStudio, runDiagnostics]);
 
   // ADMIN SIGN-IN OR MASTER-KEY BOOTSTRAP
   async function handleAdminSignIn(e: React.FormEvent) {
@@ -358,6 +413,7 @@ export default function AdminCommandCenterClient({
     setEditAutoRenew(u.autoRenew);
     setEditExtend30(false);
     setNewDirectPassword('');
+    setUserWarnReason('');
     setGeneratedResetLink('');
   }
 
@@ -514,6 +570,144 @@ export default function AdminCommandCenterClient({
       setErrorBanner(err instanceof Error ? err.message : 'Suspension update failed.');
     } finally {
       setUserActionBusy(false);
+    }
+  }
+
+  async function handleWarnUserAccount() {
+    if (!selectedUser || userWarnReason.trim().length < 4) return;
+    setUserActionBusy(true);
+    setErrorBanner('');
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'warn_user',
+          targetUserId: selectedUser.id,
+          email: selectedUser.email,
+          warningReason: userWarnReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Unable to issue warning.');
+      setUserWarnReason('');
+      setToast(
+        data.emailed
+          ? `Recorded warning #${data.warningCount} and emailed ${selectedUser.email}.`
+          : `Recorded warning #${data.warningCount} on ${selectedUser.email}.`
+      );
+      await loadUsers();
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Account warning failed.');
+    } finally {
+      setUserActionBusy(false);
+    }
+  }
+
+  async function handleSaveSyndicationConfig() {
+    setSavingSyndication(true);
+    setErrorBanner('');
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ syndicationConfig }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save syndication settings.');
+      if (data.syndicationConfig) setSyndicationConfig(data.syndicationConfig);
+      setToast('USA-only syndication sources and outbound XML rules saved.');
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Save syndication failed.');
+    } finally {
+      setSavingSyndication(false);
+    }
+  }
+
+  async function handleSyncUsJobsNow() {
+    setSyncingNow(true);
+    setSyncResultBanner('');
+    setErrorBanner('');
+    try {
+      await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ syndicationConfig }),
+      });
+
+      const res = await fetch('/api/sync-jobs', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Job sync failed.');
+
+      const bySrc = Object.entries((data.insertedBySource || {}) as Record<string, number>)
+        .map(([k, v]) => `${k}: +${v}`)
+        .join(' • ');
+
+      setSyncResultBanner(
+        `US Sync Complete — Added ${data.inserted ?? 0} verified US role(s)${bySrc ? ` (${bySrc})` : ''} • Blocked ${data.rejectedNonUsCount ?? 0} non-US feed item(s) • Purged ${data.purgedNonUsCount ?? 0} existing non-US listing(s).`
+      );
+      await loadModeratedJobs();
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Sync failed.');
+    } finally {
+      setSyncingNow(false);
+    }
+  }
+
+  async function handleModerationAction(
+    action:
+      | 'flag_job'
+      | 'unflag_job'
+      | 'warn_job'
+      | 'remove_job'
+      | 'restore_job'
+      | 'delete_job'
+      | 'purge_non_us_external',
+    targetJobId?: string
+  ) {
+    if (
+      action === 'delete_job' &&
+      !window.confirm('Permanently delete this job posting from the database?')
+    ) {
+      return;
+    }
+    setModActionBusy(true);
+    setErrorBanner('');
+    try {
+      const res = await fetch('/api/admin/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          jobId: targetJobId || selectedModJob?.id,
+          reason: modReason.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Moderation action failed.');
+
+      if (action === 'purge_non_us_external') {
+        setToast(`Purged ${data.purged ?? 0} non-USA external job posting(s).`);
+      } else if (action === 'delete_job') {
+        setToast('Job posting permanently deleted.');
+        setSelectedModJob(null);
+      } else if (action === 'warn_job') {
+        setToast(
+          data.emailedEmployer
+            ? 'Warning recorded and formal compliance email sent to employer.'
+            : 'Warning recorded on posting & employer profile.'
+        );
+      } else if (action === 'remove_job') {
+        setToast('Posting unpublished and locked against employer re-opening.');
+      } else {
+        setToast('Posting moderation state updated.');
+      }
+
+      await loadModeratedJobs();
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Moderation failed.');
+    } finally {
+      setModActionBusy(false);
     }
   }
 
@@ -752,6 +946,23 @@ export default function AdminCommandCenterClient({
       return true;
     });
   }, [users, userFilter, userSearch]);
+
+  const filteredModJobs = useMemo(() => {
+    return modJobs.filter((j) => {
+      if (modFilter === 'direct' && j.isExternal) return false;
+      if (modFilter === 'external' && !j.isExternal) return false;
+      if (modFilter === 'flagged' && !j.isFlagged && j.warningCount === 0) return false;
+      if (modFilter === 'removed' && !j.removedByAdmin) return false;
+      if (modFilter === 'non_us' && j.isUsValid) return false;
+
+      if (modSearch.trim()) {
+        const q = modSearch.toLowerCase();
+        const hay = `${j.title} ${j.companyName} ${j.location} ${j.employerEmail || ''} ${j.externalSource || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [modJobs, modFilter, modSearch]);
 
   // ==========================================================================
   // VIEW 1: ADMIN LOGIN & MASTER-KEY BOOTSTRAP GATE
@@ -1033,15 +1244,21 @@ export default function AdminCommandCenterClient({
           </div>
         )}
 
-        {/* 4 Main Console Tabs */}
+        {/* 6 Owner Command Tabs */}
         <div className="flex flex-wrap gap-2">
           {[
-            { id: 'users', label: `Users & Passwords (${users.length})`, icon: Users },
+            { id: 'syndication', label: 'Syndication & US Sources', icon: Globe },
+            {
+              id: 'moderation',
+              label: `Postings & Moderation (${modCounts.total})`,
+              icon: Flag,
+            },
+            { id: 'users', label: `Users & Accounts (${users.length})`, icon: Users },
             { id: 'ai', label: 'AI Logic Trainer & Runner', icon: Brain },
             { id: 'diagnostics', label: 'Site Diagnostics', icon: Activity },
             {
               id: 'settings',
-              label: `Settings & Launch Reminder (${completedLaunchSteps}/6)`,
+              label: `Settings & Launch (${completedLaunchSteps}/6)`,
               icon: Settings,
             },
           ].map((t) => {
@@ -1142,6 +1359,11 @@ export default function AdminCommandCenterClient({
                             {u.email || '(No Email)'}
                           </span>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            {u.warningCount > 0 && (
+                              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-100 text-[10px] font-bold">
+                                Warned {u.warningCount}x
+                              </span>
+                            )}
                             {u.isBanned && (
                               <span className="px-2 py-0.5 rounded-full bg-red-500/25 border border-red-400/50 text-red-100 text-[10px] font-bold">
                                 Suspended
@@ -1247,17 +1469,20 @@ export default function AdminCommandCenterClient({
                           Workspace Role
                         </label>
                         <select
-                          value={editRole}
+                          value={selectedUser.id === currentAdminId ? 'admin' : editRole === 'admin' ? 'employer' : editRole}
+                          disabled={selectedUser.id === currentAdminId}
                           onChange={(e) => {
-                            const next = e.target.value as 'admin' | 'employer' | 'candidate';
+                            const next = e.target.value as 'employer' | 'candidate';
                             setEditRole(next);
-                            if (next === 'admin') setEditIsAdmin(true);
+                            setEditIsAdmin(false);
                           }}
-                          className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                          className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white disabled:opacity-60"
                         >
                           <option value="candidate">Candidate</option>
                           <option value="employer">Employer</option>
-                          <option value="admin">Super-Admin</option>
+                          {selectedUser.id === currentAdminId && (
+                            <option value="admin">Sole Platform Owner</option>
+                          )}
                         </select>
                       </div>
 
@@ -1338,14 +1563,10 @@ export default function AdminCommandCenterClient({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
-                      <label className="inline-flex items-center gap-2 text-slate-100 cursor-pointer font-semibold">
-                        <input
-                          type="checkbox"
-                          checked={editIsAdmin}
-                          onChange={(e) => setEditIsAdmin(e.target.checked)}
-                        />
-                        Grant Super-Admin Console Access
-                      </label>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] text-sky-200 font-semibold">
+                        <Lock className="w-3.5 h-3.5 text-sky-300" />
+                        Sole-Owner Lock Active (Only {adminEmail} holds moderation &amp; delete rights)
+                      </span>
 
                       <label className="inline-flex items-center gap-2 text-sky-200 cursor-pointer font-semibold">
                         <input
@@ -1366,6 +1587,40 @@ export default function AdminCommandCenterClient({
                       Save Account &amp; Slot Settings
                     </button>
                   </form>
+
+                  {/* Sole-Owner Account Policy Warning Box */}
+                  {selectedUser.id !== currentAdminId && (
+                    <div className="p-4 rounded-xl bg-[#060b19] border border-amber-400/35 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs font-extrabold text-amber-200">
+                        <span className="inline-flex items-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-300" />
+                          Issue Official Account Warning ({selectedUser.warningCount} on record)
+                        </span>
+                      </div>
+                      {selectedUser.lastWarningReason && (
+                        <div className="text-[11px] text-amber-100 bg-amber-500/10 border border-amber-400/25 px-3 py-1.5 rounded-lg">
+                          Last warning: {selectedUser.lastWarningReason}
+                        </div>
+                      )}
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={userWarnReason}
+                          onChange={(e) => setUserWarnReason(e.target.value)}
+                          placeholder="Reason for policy warning (emailed to account holder)..."
+                          className="flex-1 px-3 py-2 rounded-xl bg-[#0c142c] border border-blue-400/35 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={userActionBusy || userWarnReason.trim().length < 4}
+                          onClick={() => void handleWarnUserAccount()}
+                          className="px-4 py-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-100 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          Warn Account
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Password Reset Controls */}
                   <div className="p-4 rounded-xl bg-[#060b19] border border-blue-400/30 space-y-3">
@@ -1450,6 +1705,681 @@ export default function AdminCommandCenterClient({
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            NEW TAB A: INBOUND USA JOB SOURCES & OUTBOUND EMPLOYER SYNDICATION
+           ==================================================================== */}
+        {activeTab === 'syndication' && (
+          <div className="space-y-6">
+            <div className="cobalt-card-featured p-6 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <span className="cobalt-pill text-[11px] font-bold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
+                  <Globe className="w-3.5 h-3.5 text-sky-300" />
+                  50-State + DC/PR Allowlist Enforced • Foreign &amp; Non-USD Jobs Blocked
+                </span>
+                <h2 className="text-xl font-extrabold text-white mt-2">
+                  Inbound US Job Population &amp; Outbound Employer Marketing Feeds
+                </h2>
+                <p className="text-xs text-slate-200 mt-1">
+                  Choose which United States job feeds populate TalentStack each morning, pick your
+                  target US cities/states and specialties, and control the XML feeds that market your
+                  paying employers&apos; direct roles to outside job boards.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={syncingNow}
+                  onClick={() => void handleSyncUsJobsNow()}
+                  className="cobalt-btn px-4 py-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  {syncingNow ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-4 h-4" />
+                  )}
+                  Sync US Jobs &amp; Purge Non-US Now
+                </button>
+              </div>
+            </div>
+
+            {syncResultBanner && (
+              <div className="p-4 rounded-2xl bg-blue-600/25 border border-sky-300/50 text-xs text-white font-semibold">
+                {syncResultBanner}
+              </div>
+            )}
+
+            <div className="grid lg:grid-cols-12 gap-6 items-start">
+              {/* Left: Inbound US Feed Sources & Geographic / Role Filters */}
+              <div className="lg:col-span-7 cobalt-card p-6 rounded-2xl space-y-5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                    <Briefcase className="w-5 h-5 text-sky-300" />
+                    1. Inbound USA Job Sources (Pull Onto Site)
+                  </h3>
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-sky-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syndicationConfig.inboundEnabled}
+                      onChange={(e) =>
+                        setSyndicationConfig({
+                          ...syndicationConfig,
+                          inboundEnabled: e.target.checked,
+                        })
+                      }
+                    />
+                    Master Inbound Sync ON
+                  </label>
+                </div>
+
+                <div className="space-y-2.5 text-xs">
+                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.enableTheMuseUs}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            enableTheMuseUs: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-white">The Muse — Verified US Employers</div>
+                        <div className="text-[11px] text-slate-300">
+                          Direct US corporate openings filtered strictly to your US city/state
+                          allowlist. No API key required.
+                        </div>
+                      </div>
+                    </div>
+                    <span className="cobalt-pill px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0">
+                      Built-In Ready
+                    </span>
+                  </label>
+
+                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.enableRemotiveUs}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            enableRemotiveUs: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-white">
+                          Remotive — Strict USA-Only Remote Roles
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          Imports ONLY remote jobs explicitly restricted to USA / US states in USD
+                          (automatically blocks Worldwide, Europe, UK, and Canada listings).
+                        </div>
+                      </div>
+                    </div>
+                    <span className="cobalt-pill px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0">
+                      Built-In Ready
+                    </span>
+                  </label>
+
+                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.enableAdzunaUs}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            enableAdzunaUs: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-white">Adzuna US (/jobs/us Endpoint)</div>
+                        <div className="text-[11px] text-slate-300">
+                          Local US city &amp; state job feed (activates automatically when
+                          ADZUNA_APP_ID &amp; ADZUNA_APP_KEY are saved in Cloudflare).
+                        </div>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0c142c] border border-blue-400/30 text-sky-200 shrink-0">
+                      {liveEnvFlags?.hasAdzunaKeys ? 'Keys Active' : 'Optional Key'}
+                    </span>
+                  </label>
+
+                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.enableJoobleUs}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            enableJoobleUs: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-white">Jooble US Partner Feed</div>
+                        <div className="text-[11px] text-slate-300">
+                          High-volume local US operations, trades &amp; corporate roles (activates
+                          when JOOBLE_API_KEY is saved in Cloudflare).
+                        </div>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0c142c] border border-blue-400/30 text-sky-200 shrink-0">
+                      {liveEnvFlags?.hasJoobleKey ? 'Key Active' : 'Optional Key'}
+                    </span>
+                  </label>
+
+                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
+                    <div className="flex items-start gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.enableUsajobs}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            enableUsajobs: e.target.checked,
+                          })
+                        }
+                        className="mt-0.5"
+                      />
+                      <div>
+                        <div className="font-bold text-white">USAJOBS Official Federal Feed</div>
+                        <div className="text-[11px] text-slate-300">
+                          Verified U.S. government &amp; infrastructure roles (activates when
+                          USAJOBS_API_KEY is saved in Cloudflare).
+                        </div>
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0c142c] border border-blue-400/30 text-sky-200 shrink-0">
+                      {liveEnvFlags?.hasUsajobsKey ? 'Key Active' : 'Optional Key'}
+                    </span>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Target U.S. Cities &amp; States (separate with semicolons ;)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={syndicationConfig.targetStatesAndCitiesCsv}
+                    onChange={(e) =>
+                      setSyndicationConfig({
+                        ...syndicationConfig,
+                        targetStatesAndCitiesCsv: e.target.value,
+                      })
+                    }
+                    placeholder="Newark, NJ; Clark, NJ; New York, NY; Philadelphia, PA"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Target Role Categories &amp; Keywords (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={syndicationConfig.targetKeywordsCsv}
+                    onChange={(e) =>
+                      setSyndicationConfig({
+                        ...syndicationConfig,
+                        targetKeywordsCsv: e.target.value,
+                      })
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                  />
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-3 items-center text-xs">
+                  <div>
+                    <label className="block font-semibold text-slate-200 mb-1">
+                      Max US Jobs Added Per Sync Run
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      max={60}
+                      value={syndicationConfig.maxJobsPerSync}
+                      onChange={(e) =>
+                        setSyndicationConfig({
+                          ...syndicationConfig,
+                          maxJobsPerSync: Number(e.target.value) || 25,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                    />
+                  </div>
+                  <div className="space-y-2 pt-2">
+                    <label className="flex items-center gap-2 text-slate-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.allowUsRemote}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            allowUsRemote: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Include US-Only Remote Roles</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-sky-200 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.autoPurgeNonUsOnSync}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            autoPurgeNonUsOnSync: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Auto-Purge Any Non-US External Listings</span>
+                    </label>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={savingSyndication}
+                  onClick={() => void handleSaveSyndicationConfig()}
+                  className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {savingSyndication && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Save Inbound &amp; Outbound Syndication Settings
+                </button>
+              </div>
+
+              {/* Right: Outbound Employer Marketing XML Feeds */}
+              <div className="lg:col-span-5 cobalt-card p-6 rounded-2xl space-y-5">
+                <div>
+                  <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                    <Rss className="w-5 h-5 text-sky-300" />
+                    2. Outbound Employer Marketing Feeds (Push Off Site)
+                  </h3>
+                  <p className="text-xs text-slate-200 mt-1">
+                    Automatically markets your paying employers&apos; direct US job postings to major
+                    partner job boards via live XML feeds and Google for Jobs schema.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5 text-xs">
+                  <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={syndicationConfig.outboundXmlEnabled}
+                      onChange={(e) =>
+                        setSyndicationConfig({
+                          ...syndicationConfig,
+                          outboundXmlEnabled: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>Enable Outbound Partner XML Feed (/api/feeds/jobs.xml)</span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syndicationConfig.excludeFlaggedFromOutbound}
+                      onChange={(e) =>
+                        setSyndicationConfig({
+                          ...syndicationConfig,
+                          excludeFlaggedFromOutbound: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>Automatically Exclude Flagged / Removed Postings</span>
+                  </label>
+
+                  <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={syndicationConfig.prioritizeFeaturedInOutbound}
+                      onChange={(e) =>
+                        setSyndicationConfig({
+                          ...syndicationConfig,
+                          prioritizeFeaturedInOutbound: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>Prioritize Featured Scale/Enterprise Employers First</span>
+                  </label>
+                </div>
+
+                <div className="space-y-2.5 pt-2 border-t border-blue-400/20">
+                  <div className="text-xs font-extrabold text-sky-300">
+                    Partner Submission Feed URLs (Click to Copy)
+                  </div>
+                  {[
+                    {
+                      label: 'Standard XML Feed (Talent.com / Careerjet / ZipRecruiter)',
+                      path: '/api/feeds/jobs.xml',
+                    },
+                    {
+                      label: 'Jooble Custom XML Schema Feed',
+                      path: '/api/feeds/jobs.xml?partner=jooble',
+                    },
+                    {
+                      label: 'Indeed XML Aggregation Feed',
+                      path: '/api/feeds/jobs.xml?partner=indeed',
+                    },
+                    {
+                      label: 'Google for Jobs Sitemap',
+                      path: '/sitemap.xml',
+                    },
+                  ].map((feed) => {
+                    const base =
+                      liveEnvFlags?.siteUrl ||
+                      (typeof window !== 'undefined' ? window.location.origin : '');
+                    const fullUrl = `${base}${feed.path}`;
+                    return (
+                      <div
+                        key={feed.path}
+                        className="p-3 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-white">
+                          <span>{feed.label}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(fullUrl);
+                              setToast(`Copied ${feed.label} URL.`);
+                            }}
+                            className="inline-flex items-center gap-1 text-sky-300 hover:text-white cursor-pointer shrink-0"
+                          >
+                            <Copy className="w-3 h-3" />
+                            Copy
+                          </button>
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-300 break-all">
+                          {fullUrl}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            NEW TAB B: SOLE-OWNER JOB POSTING MODERATION (FLAG / WARN / REMOVE)
+           ==================================================================== */}
+        {activeTab === 'moderation' && (
+          <div className="space-y-6">
+            <div className="cobalt-card p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-extrabold text-white flex items-center gap-2">
+                  <Flag className="w-5 h-5 text-sky-300" />
+                  Sole-Owner Job Posting Moderation
+                </h2>
+                <p className="text-xs text-slate-200 mt-0.5">
+                  Only your owner login ({adminEmail}) can flag listings, send official policy
+                  warnings to employers, lock-remove postings, or purge external listings.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {modCounts.nonUs > 0 && (
+                  <button
+                    type="button"
+                    disabled={modActionBusy}
+                    onClick={() => void handleModerationAction('purge_non_us_external')}
+                    className="px-3.5 py-2 rounded-xl bg-red-500/20 border border-red-400/50 text-red-100 text-xs font-bold cursor-pointer"
+                  >
+                    Purge {modCounts.nonUs} Non-US Listing(s)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void loadModeratedJobs()}
+                  className="cobalt-btn px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${modLoading ? 'animate-spin' : ''}`} />
+                  Refresh Postings
+                </button>
+              </div>
+            </div>
+
+            <div className="grid lg:grid-cols-12 gap-6 items-start">
+              {/* Left: Filterable Postings List */}
+              <div className="lg:col-span-6 cobalt-card p-5 rounded-2xl space-y-4">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-sky-300 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      value={modSearch}
+                      onChange={(e) => setModSearch(e.target.value)}
+                      placeholder="Search title, company, city/state, or source..."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                    />
+                  </div>
+                  <select
+                    value={modFilter}
+                    onChange={(e) => setModFilter(e.target.value as typeof modFilter)}
+                    className="px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                  >
+                    <option value="all">All Postings ({modCounts.total})</option>
+                    <option value="direct">Direct Employers ({modCounts.directOpen} open)</option>
+                    <option value="external">Syndicated US ({modCounts.externalOpen} open)</option>
+                    <option value="flagged">
+                      Flagged / Warned ({modCounts.flagged + modCounts.warned})
+                    </option>
+                    <option value="removed">Removed ({modCounts.removed})</option>
+                    <option value="non_us">Non-US Detected ({modCounts.nonUs})</option>
+                  </select>
+                </div>
+
+                {modLoading ? (
+                  <div className="py-12 flex justify-center">
+                    <Loader2 className="w-6 h-6 animate-spin text-sky-300" />
+                  </div>
+                ) : filteredModJobs.length === 0 ? (
+                  <p className="text-xs text-slate-200 py-8 text-center">
+                    No job postings match this filter.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-[600px] overflow-y-auto pr-1">
+                    {filteredModJobs.map((j) => {
+                      const active = selectedModJob?.id === j.id;
+                      return (
+                        <button
+                          key={j.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedModJob(j);
+                            setModReason(
+                              j.removalReason || j.lastWarningReason || j.flagReason || ''
+                            );
+                          }}
+                          className={`w-full text-left p-4 rounded-xl border transition cursor-pointer space-y-1.5 ${
+                            active
+                              ? 'bg-blue-600/25 border-sky-300'
+                              : 'bg-[#060b19] border-blue-400/25 hover:border-blue-300/50'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-bold text-sm text-white">{j.title}</span>
+                            <div className="flex flex-wrap items-center gap-1 shrink-0">
+                              {!j.isUsValid && (
+                                <span className="px-2 py-0.5 rounded-full bg-red-500/25 border border-red-400/50 text-red-100 text-[10px] font-bold">
+                                  Non-US
+                                </span>
+                              )}
+                              {j.removedByAdmin && (
+                                <span className="px-2 py-0.5 rounded-full bg-red-500/25 border border-red-400/50 text-red-100 text-[10px] font-bold">
+                                  Removed
+                                </span>
+                              )}
+                              {j.warningCount > 0 && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-100 text-[10px] font-bold">
+                                  Warned {j.warningCount}x
+                                </span>
+                              )}
+                              {j.isFlagged && !j.removedByAdmin && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-100 text-[10px] font-bold">
+                                  Flagged
+                                </span>
+                              )}
+                              <span className="cobalt-pill px-2 py-0.5 rounded-full text-[10px] font-bold">
+                                {j.isExternal ? j.externalSource || 'External' : 'Direct'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-xs text-slate-200">
+                            <strong className="text-sky-300">{j.companyName}</strong> • {j.location}{' '}
+                            • <span className="uppercase">{j.status}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Right: Owner Moderation Action Inspector */}
+              <div className="lg:col-span-6">
+                {!selectedModJob ? (
+                  <div className="cobalt-card p-10 rounded-2xl text-center space-y-2">
+                    <Flag className="w-8 h-8 text-sky-300 mx-auto" />
+                    <div className="text-base font-bold text-white">
+                      Select Any Job Posting to Moderate
+                    </div>
+                    <p className="text-xs text-slate-200">
+                      Flag suspicious roles, send official compliance warnings to employers,
+                      unpublish &amp; lock violating postings, or delete them permanently.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="cobalt-card-featured p-6 rounded-2xl space-y-5">
+                    <div className="flex items-start justify-between gap-3 border-b border-blue-400/25 pb-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <span className="cobalt-pill px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                            {selectedModJob.isExternal
+                              ? `Syndicated (${selectedModJob.externalSource || 'Partner Feed'})`
+                              : 'Direct Employer Role'}
+                          </span>
+                          <Link
+                            href={`/jobs/${selectedModJob.id}`}
+                            target="_blank"
+                            className="text-xs font-bold text-sky-300 hover:underline inline-flex items-center gap-1"
+                          >
+                            View Listing
+                            <ExternalLink className="w-3 h-3" />
+                          </Link>
+                        </div>
+                        <h3 className="text-xl font-extrabold text-white">
+                          {selectedModJob.title}
+                        </h3>
+                        <div className="text-xs text-slate-200 mt-0.5">
+                          {selectedModJob.companyName} • {selectedModJob.location}
+                          {selectedModJob.employerEmail
+                            ? ` • Owner: ${selectedModJob.employerEmail}`
+                            : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedModJob(null)}
+                        className="p-1.5 rounded-lg bg-[#060b19] text-slate-200 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-200 mb-1">
+                        Moderation Reason / Policy Notice (included in warning or removal email)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={modReason}
+                        onChange={(e) => setModReason(e.target.value)}
+                        placeholder="e.g. Missing valid NJ/NY pay range disclosure, inaccurate location, or prohibited third-party solicitation..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                      />
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={modActionBusy}
+                        onClick={() =>
+                          void handleModerationAction(
+                            selectedModJob.isFlagged ? 'unflag_job' : 'flag_job'
+                          )
+                        }
+                        className="px-4 py-2.5 rounded-xl bg-[#0c142c] border border-sky-300/45 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Flag className="w-3.5 h-3.5 text-sky-300" />
+                        {selectedModJob.isFlagged ? 'Clear Flag' : 'Flag Posting (Hides From XML)'}
+                      </button>
+
+                      {!selectedModJob.isExternal && (
+                        <button
+                          type="button"
+                          disabled={modActionBusy}
+                          onClick={() => void handleModerationAction('warn_job')}
+                          className="px-4 py-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-xs font-bold text-amber-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />
+                          Warn Employer (Email Notice)
+                        </button>
+                      )}
+
+                      {selectedModJob.removedByAdmin ? (
+                        <button
+                          type="button"
+                          disabled={modActionBusy}
+                          onClick={() => void handleModerationAction('restore_job')}
+                          className="cobalt-btn px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Restore &amp; Re-Open Listing
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={modActionBusy}
+                          onClick={() => void handleModerationAction('remove_job')}
+                          className="px-4 py-2.5 rounded-xl bg-red-500/20 border border-red-400/50 text-xs font-bold text-red-100 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5 text-red-300" />
+                          Remove &amp; Lock Listing
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={modActionBusy}
+                        onClick={() => void handleModerationAction('delete_job')}
+                        className="px-4 py-2.5 rounded-xl bg-[#0c142c] border border-red-400/45 text-xs font-bold text-red-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Permanently
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -2532,7 +3462,6 @@ export default function AdminCommandCenterClient({
                 >
                   <option value="employer">Employer</option>
                   <option value="candidate">Candidate</option>
-                  <option value="admin">Super-Admin</option>
                 </select>
               </div>
             </div>

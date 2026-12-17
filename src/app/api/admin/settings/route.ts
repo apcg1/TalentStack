@@ -4,11 +4,14 @@ import {
   DEFAULT_AI_CONFIG,
   DEFAULT_GENERAL_SETTINGS,
   DEFAULT_LAUNCH_CHECKLIST,
+  DEFAULT_SYNDICATION_CONFIG,
   invalidateAiConfigCache,
   sanitizeAiConfig,
+  sanitizeSyndicationConfig,
   type AiEngineConfig,
   type LaunchChecklistState,
   type PlatformGeneralSettings,
+  type SyndicationConfig,
 } from '@/lib/ai/config';
 
 export const dynamic = 'force-dynamic';
@@ -16,10 +19,8 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   try {
     const ctx = await getSessionAdminContext(new URL(req.url).origin);
-    if (!ctx.isAuthenticated) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    if (!ctx.isAdmin || !ctx.adminDb) {
+    if (!ctx.isAuthenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!ctx.isOwner || !ctx.adminDb) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -29,19 +30,33 @@ export async function GET(req: Request) {
       .eq('id', 'global')
       .maybeSingle();
 
-    const rawSettings = (data?.settings || {}) as Partial<PlatformGeneralSettings>;
-    const rawAi = (data?.ai_config || {}) as Partial<AiEngineConfig>;
-    const rawChecklist = (data?.launch_checklist || {}) as Partial<LaunchChecklistState>;
+    const rowRec = (data || {}) as Record<string, unknown>;
+    const rawSettingsBag = (rowRec.settings || {}) as Record<string, unknown>;
+    const rawSettings = rawSettingsBag as Partial<PlatformGeneralSettings>;
+    const rawAi = (rowRec.ai_config || {}) as Partial<AiEngineConfig>;
+    const rawChecklist = (rowRec.launch_checklist || {}) as Partial<LaunchChecklistState>;
+
+    const rawSyndication =
+      (rowRec.syndication_config as Partial<SyndicationConfig> | undefined) &&
+      Object.keys((rowRec.syndication_config as Record<string, unknown>) || {}).length > 0
+        ? (rowRec.syndication_config as Partial<SyndicationConfig>)
+        : ((rawSettingsBag.syndicationConfig || {}) as Partial<SyndicationConfig>);
 
     const settings: PlatformGeneralSettings = {
       ...DEFAULT_GENERAL_SETTINGS,
-      adminNotificationEmail: ctx.env.adminAlertEmail || DEFAULT_GENERAL_SETTINGS.adminNotificationEmail,
+      adminNotificationEmail:
+        ctx.env.adminAlertEmail || DEFAULT_GENERAL_SETTINGS.adminNotificationEmail,
       ...rawSettings,
     };
 
     const aiConfig = sanitizeAiConfig({ ...DEFAULT_AI_CONFIG, ...rawAi });
+    const syndicationConfig = sanitizeSyndicationConfig({
+      ...DEFAULT_SYNDICATION_CONFIG,
+      ...rawSyndication,
+    });
 
-    const isCustomDomain = !ctx.env.siteUrl.includes('.workers.dev') && !ctx.env.siteUrl.includes('localhost');
+    const isCustomDomain =
+      !ctx.env.siteUrl.includes('.workers.dev') && !ctx.env.siteUrl.includes('localhost');
     const hasSquareAndResend = Boolean(ctx.env.squareApplicationId && ctx.env.resendApiKey);
 
     const launchChecklist: LaunchChecklistState = {
@@ -56,14 +71,18 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ok: true,
       tableReady: !error,
-      updatedAt: data?.updated_at || null,
+      updatedAt: rowRec.updated_at || null,
       settings,
       aiConfig,
+      syndicationConfig,
       launchChecklist,
       liveEnvFlags: {
         hasSquareApplicationId: Boolean(ctx.env.squareApplicationId),
         hasSquareAccessToken: Boolean(ctx.env.squareAccessToken),
         hasResendApiKey: Boolean(ctx.env.resendApiKey),
+        hasAdzunaKeys: Boolean(ctx.env.adzunaAppId && ctx.env.adzunaAppKey),
+        hasJoobleKey: Boolean(ctx.env.joobleApiKey),
+        hasUsajobsKey: Boolean(ctx.env.usajobsApiKey),
         resendFromEmail: ctx.env.resendFromEmail,
         siteUrl: ctx.env.siteUrl,
         isCustomDomain,
@@ -71,7 +90,7 @@ export async function GET(req: Request) {
     });
   } catch (err: unknown) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to load platform settings.' },
+      { error: err instanceof Error ? err.message : 'Failed to load settings.' },
       { status: 500 }
     );
   }
@@ -80,16 +99,15 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const ctx = await getSessionAdminContext(new URL(req.url).origin);
-    if (!ctx.isAuthenticated) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    if (!ctx.isAdmin || !ctx.adminDb) {
+    if (!ctx.isAuthenticated) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!ctx.isOwner || !ctx.adminDb) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const body = (await req.json()) as {
       settings?: Partial<PlatformGeneralSettings>;
       aiConfig?: Partial<AiEngineConfig>;
+      syndicationConfig?: Partial<SyndicationConfig>;
       launchChecklist?: Partial<LaunchChecklistState>;
     };
 
@@ -103,35 +121,51 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error:
-            'Run supabase/migration_v3_admin_ai.sql in Supabase SQL Editor first to enable persistent platform_settings.',
+            'Run supabase/migration_v3_admin_ai.sql in Supabase SQL Editor first to enable platform_settings.',
         },
         { status: 400 }
       );
     }
 
-    const mergedSettings: PlatformGeneralSettings = {
+    const existingRec = (existing || {}) as Record<string, unknown>;
+    const existingSettingsBag = (existingRec.settings || {}) as Record<string, unknown>;
+    const existingSyndication =
+      (existingRec.syndication_config as Partial<SyndicationConfig> | undefined) &&
+      Object.keys((existingRec.syndication_config as Record<string, unknown>) || {}).length > 0
+        ? (existingRec.syndication_config as Partial<SyndicationConfig>)
+        : ((existingSettingsBag.syndicationConfig || {}) as Partial<SyndicationConfig>);
+
+    const mergedSyndication = sanitizeSyndicationConfig({
+      ...DEFAULT_SYNDICATION_CONFIG,
+      ...existingSyndication,
+      ...(body.syndicationConfig || {}),
+    });
+
+    const mergedSettings: PlatformGeneralSettings & { syndicationConfig?: SyndicationConfig } = {
       ...DEFAULT_GENERAL_SETTINGS,
-      ...((existing?.settings || {}) as Partial<PlatformGeneralSettings>),
+      ...(existingSettingsBag as Partial<PlatformGeneralSettings>),
       ...(body.settings || {}),
+      syndicationConfig: mergedSyndication,
     };
 
     const mergedAiConfig = sanitizeAiConfig({
       ...DEFAULT_AI_CONFIG,
-      ...((existing?.ai_config || {}) as Partial<AiEngineConfig>),
+      ...((existingRec.ai_config || {}) as Partial<AiEngineConfig>),
       ...(body.aiConfig || {}),
     });
 
     const mergedChecklist: LaunchChecklistState = {
       ...DEFAULT_LAUNCH_CHECKLIST,
-      ...((existing?.launch_checklist || {}) as Partial<LaunchChecklistState>),
+      ...((existingRec.launch_checklist || {}) as Partial<LaunchChecklistState>),
       ...(body.launchChecklist || {}),
     };
 
-    const { error: saveErr } = await ctx.adminDb.from('platform_settings').upsert(
+    let { error: saveErr } = await ctx.adminDb.from('platform_settings').upsert(
       {
         id: 'global',
         settings: mergedSettings,
         ai_config: mergedAiConfig,
+        syndication_config: mergedSyndication,
         launch_checklist: mergedChecklist,
         updated_by: ctx.userId,
         updated_at: new Date().toISOString(),
@@ -139,9 +173,22 @@ export async function POST(req: Request) {
       { onConflict: 'id' }
     );
 
-    if (saveErr) {
-      return NextResponse.json({ error: saveErr.message }, { status: 500 });
+    if (saveErr && saveErr.message.includes('syndication_config')) {
+      const retry = await ctx.adminDb.from('platform_settings').upsert(
+        {
+          id: 'global',
+          settings: mergedSettings,
+          ai_config: mergedAiConfig,
+          launch_checklist: mergedChecklist,
+          updated_by: ctx.userId,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' }
+      );
+      saveErr = retry.error;
     }
+
+    if (saveErr) return NextResponse.json({ error: saveErr.message }, { status: 500 });
 
     invalidateAiConfigCache();
 
@@ -150,22 +197,18 @@ export async function POST(req: Request) {
       adminEmail: ctx.email,
       action: 'save_platform_settings',
       targetInfo: 'global',
-      metadata: {
-        updatedSettings: Boolean(body.settings),
-        updatedAiConfig: Boolean(body.aiConfig),
-        updatedChecklist: Boolean(body.launchChecklist),
-      },
     });
 
     return NextResponse.json({
       ok: true,
       settings: mergedSettings,
       aiConfig: mergedAiConfig,
+      syndicationConfig: mergedSyndication,
       launchChecklist: mergedChecklist,
     });
   } catch (err: unknown) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Unable to save platform settings.' },
+      { error: err instanceof Error ? err.message : 'Unable to save settings.' },
       { status: 500 }
     );
   }

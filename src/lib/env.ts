@@ -16,11 +16,17 @@ export interface RuntimeEnv {
   resendApiKey: string;
   resendFromEmail: string;
   adminAlertEmail: string;
+  ownerEmail: string;
   adminEmails: string[];
   mailingAddress: string;
   serperApiKey: string;
   exaApiKey: string;
   apolloApiKey: string;
+  adzunaAppId: string;
+  adzunaAppKey: string;
+  joobleApiKey: string;
+  usajobsApiKey: string;
+  usajobsUserAgent: string;
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioPhoneNumber: string;
@@ -66,15 +72,7 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
     '';
 
   const adminAlertEmail = pick(cfEnv, 'ADMIN_ALERT_EMAIL', 'allpowernj@gmail.com');
-  const rawAdminList = `${pick(cfEnv, 'ADMIN_EMAILS')},${adminAlertEmail}`;
-  const adminEmails = Array.from(
-    new Set(
-      rawAdminList
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter((e) => e.includes('@'))
-    )
-  );
+  const ownerEmail = pick(cfEnv, 'OWNER_ADMIN_EMAIL', adminAlertEmail).toLowerCase();
 
   return {
     raw: cfEnv,
@@ -102,7 +100,8 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
       'TalentStack AI <alerts@notifications.talentstack.io>'
     ),
     adminAlertEmail,
-    adminEmails,
+    ownerEmail,
+    adminEmails: [ownerEmail],
     mailingAddress: pick(
       cfEnv,
       'COMPANY_MAILING_ADDRESS',
@@ -111,6 +110,11 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
     serperApiKey: pick(cfEnv, 'SERPER_API_KEY'),
     exaApiKey: pick(cfEnv, 'EXA_API_KEY'),
     apolloApiKey: pick(cfEnv, 'APOLLO_API_KEY'),
+    adzunaAppId: pick(cfEnv, 'ADZUNA_APP_ID'),
+    adzunaAppKey: pick(cfEnv, 'ADZUNA_APP_KEY'),
+    joobleApiKey: pick(cfEnv, 'JOOBLE_API_KEY'),
+    usajobsApiKey: pick(cfEnv, 'USAJOBS_API_KEY'),
+    usajobsUserAgent: pick(cfEnv, 'USAJOBS_USER_AGENT', adminAlertEmail),
     twilioAccountSid: pick(cfEnv, 'TWILIO_ACCOUNT_SID'),
     twilioAuthToken: pick(cfEnv, 'TWILIO_AUTH_TOKEN'),
     twilioPhoneNumber: pick(cfEnv, 'TWILIO_PHONE_NUMBER'),

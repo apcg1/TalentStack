@@ -5,6 +5,7 @@ import { getRuntimeEnv, type RuntimeEnv } from '@/lib/env';
 export interface AdminSessionContext {
   isAuthenticated: boolean;
   isAdmin: boolean;
+  isOwner: boolean;
   userId: string | null;
   email: string;
   role: 'admin' | 'employer' | 'candidate' | null;
@@ -45,6 +46,7 @@ export async function getSessionAdminContext(reqOrigin?: string): Promise<AdminS
     return {
       isAuthenticated: Boolean(userId),
       isAdmin: false,
+      isOwner: false,
       userId,
       email,
       role: null,
@@ -78,25 +80,21 @@ export async function getSessionAdminContext(reqOrigin?: string): Promise<AdminS
     dbIsAdmin = Boolean(fullProf.is_admin) || dbRole === 'admin';
   }
 
-  const matchesVerifiedAllowlist =
-    emailConfirmed && email.length > 0 && env.adminEmails.includes(email);
+  const isOwner = Boolean(emailConfirmed && email && email === env.ownerEmail);
+  const isAdmin = isOwner;
 
-  const isAdmin = dbIsAdmin || matchesVerifiedAllowlist;
-
-  if (isAdmin && !dbIsAdmin && v3SchemaReady) {
+  if (isOwner && !dbIsAdmin && v3SchemaReady) {
     await adminDb
       .from('profiles')
-      .upsert(
-        {
-          id: userId,
-          role: dbRole === 'employer' ? 'employer' : 'admin',
-          is_admin: true,
-        },
-        { onConflict: 'id' }
-      );
+      .upsert({ id: userId, role: 'admin', is_admin: true }, { onConflict: 'id' });
+  } else if (!isOwner && dbIsAdmin && v3SchemaReady) {
+    await adminDb
+      .from('profiles')
+      .update({ is_admin: false, role: dbRole === 'admin' ? 'employer' : dbRole })
+      .eq('id', userId);
   }
 
-  const resolvedRole: 'admin' | 'employer' | 'candidate' = isAdmin
+  const resolvedRole: 'admin' | 'employer' | 'candidate' = isOwner
     ? 'admin'
     : dbRole === 'employer'
       ? 'employer'
@@ -105,6 +103,7 @@ export async function getSessionAdminContext(reqOrigin?: string): Promise<AdminS
   return {
     isAuthenticated: true,
     isAdmin,
+    isOwner,
     userId,
     email,
     role: resolvedRole,
@@ -134,6 +133,6 @@ export async function recordAdminAudit(
       metadata: params.metadata || {},
     });
   } catch {
-    // Non-blocking if v3 audit table has not been migrated yet
+    // non-blocking before migration
   }
 }

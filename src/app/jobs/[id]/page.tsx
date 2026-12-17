@@ -10,6 +10,7 @@ import {
   Shield,
 } from 'lucide-react';
 import { getRuntimeEnv } from '@/lib/env';
+import { isStrictUsLocation } from '@/lib/jobs/usa';
 import JobApplyAssessmentWidget from '@/components/JobApplyAssessmentWidget';
 import {
   escapeHtmlText,
@@ -35,6 +36,8 @@ export default async function JobDetailPage({
     .maybeSingle();
 
   if (!job) notFound();
+  if (Boolean(job.removed_by_admin) || job.moderation_status === 'removed') notFound();
+  if (Boolean(job.is_external) && !isStrictUsLocation(job.location, job.salary_range)) notFound();
 
   const externalApplyHref = sanitizeExternalHttpUrl(
     job.external_apply_url ?? job.external_url ?? null

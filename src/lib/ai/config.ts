@@ -36,6 +36,24 @@ export interface PlatformGeneralSettings {
   adminNotificationEmail: string;
 }
 
+
+export interface SyndicationConfig {
+  inboundEnabled: boolean;
+  enableTheMuseUs: boolean;
+  enableRemotiveUs: boolean;
+  enableAdzunaUs: boolean;
+  enableJoobleUs: boolean;
+  enableUsajobs: boolean;
+  allowUsRemote: boolean;
+  autoPurgeNonUsOnSync: boolean;
+  targetStatesAndCitiesCsv: string;
+  targetKeywordsCsv: string;
+  maxJobsPerSync: number;
+  outboundXmlEnabled: boolean;
+  excludeFlaggedFromOutbound: boolean;
+  prioritizeFeaturedInOutbound: boolean;
+}
+
 export interface LaunchChecklistState {
   cronWorkflowCommitted: boolean;
   squareAndResendSecretsSaved: boolean;
@@ -96,6 +114,85 @@ export const DEFAULT_GENERAL_SETTINGS: PlatformGeneralSettings = {
   enforceSmsQuietHours: true,
   adminNotificationEmail: 'allpowernj@gmail.com',
 };
+
+
+export const DEFAULT_SYNDICATION_CONFIG: SyndicationConfig = {
+  inboundEnabled: true,
+  enableTheMuseUs: true,
+  enableRemotiveUs: true,
+  enableAdzunaUs: true,
+  enableJoobleUs: true,
+  enableUsajobs: false,
+  allowUsRemote: true,
+  autoPurgeNonUsOnSync: true,
+  targetStatesAndCitiesCsv:
+    'Newark, NJ; Clark, NJ; Jersey City, NJ; New York, NY; Philadelphia, PA; Chicago, IL; Dallas, TX; Atlanta, GA',
+  targetKeywordsCsv:
+    'Operations, Logistics, Project Manager, Technician, Accounting, Sales, Engineering',
+  maxJobsPerSync: 25,
+  outboundXmlEnabled: true,
+  excludeFlaggedFromOutbound: true,
+  prioritizeFeaturedInOutbound: true,
+};
+
+export function sanitizeSyndicationConfig(
+  raw?: Partial<SyndicationConfig> | null
+): SyndicationConfig {
+  const src = raw || {};
+  return {
+    inboundEnabled: src.inboundEnabled !== false,
+    enableTheMuseUs: src.enableTheMuseUs !== false,
+    enableRemotiveUs: src.enableRemotiveUs !== false,
+    enableAdzunaUs: src.enableAdzunaUs !== false,
+    enableJoobleUs: src.enableJoobleUs !== false,
+    enableUsajobs: Boolean(src.enableUsajobs),
+    allowUsRemote: src.allowUsRemote !== false,
+    autoPurgeNonUsOnSync: src.autoPurgeNonUsOnSync !== false,
+    targetStatesAndCitiesCsv:
+      typeof src.targetStatesAndCitiesCsv === 'string' && src.targetStatesAndCitiesCsv.trim()
+        ? src.targetStatesAndCitiesCsv.trim()
+        : DEFAULT_SYNDICATION_CONFIG.targetStatesAndCitiesCsv,
+    targetKeywordsCsv:
+      typeof src.targetKeywordsCsv === 'string' && src.targetKeywordsCsv.trim()
+        ? src.targetKeywordsCsv.trim()
+        : DEFAULT_SYNDICATION_CONFIG.targetKeywordsCsv,
+    maxJobsPerSync: Math.max(
+      5,
+      Math.min(60, Math.round(Number(src.maxJobsPerSync ?? DEFAULT_SYNDICATION_CONFIG.maxJobsPerSync)))
+    ),
+    outboundXmlEnabled: src.outboundXmlEnabled !== false,
+    excludeFlaggedFromOutbound: src.excludeFlaggedFromOutbound !== false,
+    prioritizeFeaturedInOutbound: src.prioritizeFeaturedInOutbound !== false,
+  };
+}
+
+export async function loadSyndicationConfig(env: RuntimeEnv): Promise<SyndicationConfig> {
+  if (!env.supabaseUrl || !env.supabaseServiceRoleKey) {
+    return DEFAULT_SYNDICATION_CONFIG;
+  }
+  try {
+    const admin = createClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
+      auth: { persistSession: false },
+    });
+    const { data } = await admin
+      .from('platform_settings')
+      .select('*')
+      .eq('id', 'global')
+      .maybeSingle();
+
+    const rowRecord = (data || {}) as Record<string, unknown>;
+    const dedicated = rowRecord.syndication_config as Partial<SyndicationConfig> | undefined;
+    const settingsBag = (rowRecord.settings || {}) as Record<string, unknown>;
+    const fallbackNested = settingsBag.syndicationConfig as Partial<SyndicationConfig> | undefined;
+
+    const merged =
+      dedicated && Object.keys(dedicated).length > 0 ? dedicated : fallbackNested || {};
+
+    return sanitizeSyndicationConfig(merged);
+  } catch {
+    return DEFAULT_SYNDICATION_CONFIG;
+  }
+}
 
 export const DEFAULT_LAUNCH_CHECKLIST: LaunchChecklistState = {
   cronWorkflowCommitted: false,

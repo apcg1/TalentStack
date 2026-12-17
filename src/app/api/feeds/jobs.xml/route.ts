@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { getRuntimeEnv } from '@/lib/env';
+import { loadSyndicationConfig } from '@/lib/ai/config';
+import { isStrictUsLocation } from '@/lib/jobs/usa';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,14 +84,20 @@ export async function GET(req: Request) {
     const partner = (reqUrl.searchParams.get('partner') || '').trim().toLowerCase();
     const env = await getRuntimeEnv(origin);
 
+    const syndicationCfg = await loadSyndicationConfig(env);
+    if (!syndicationCfg.outboundXmlEnabled) {
+      return new Response('<?xml version="1.0" encoding="utf-8"?><source><publisher>TalentStack</publisher></source>', {
+        status: 200,
+        headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+      });
+    }
+
     const supabase = createClient(env.supabaseUrl, env.supabasePublishableKey);
     const nowIso = new Date().toISOString();
 
     const { data, error } = await supabase
       .from('jobs')
-      .select(
-        'id, title, company_name, location, salary_range, work_mode, employment_type, description, required_skills, is_featured, created_at, expires_at'
-      )
+      .select('*')
       .eq('status', 'open')
       .eq('is_external', false)
       .or(`expires_at.is.null,expires_at.gt.${nowIso}`)
@@ -98,7 +106,21 @@ export async function GET(req: Request) {
       .limit(1000);
 
     if (error) throw error;
-    const jobs = (data || []) as XmlJobRow[];
+    const rawRows = (data || []) as Array<Record<string, unknown>>;
+    const jobs = rawRows
+      .filter((r) => {
+        if (Boolean(r.removed_by_admin) || r.moderation_status === 'removed') return false;
+        if (syndicationCfg.excludeFlaggedFromOutbound && Boolean(r.is_flagged)) return false;
+        const loc = String(r.location || '');
+        const sal = r.salary_range ? String(r.salary_range) : null;
+        return isStrictUsLocation(loc, sal) || /^remote$/i.test(loc.trim());
+      })
+      .sort((a, b) => {
+        if (syndicationCfg.prioritizeFeaturedInOutbound && Boolean(a.is_featured) !== Boolean(b.is_featured)) {
+          return Boolean(a.is_featured) ? -1 : 1;
+        }
+        return new Date(String(b.created_at || '')).getTime() - new Date(String(a.created_at || '')).getTime();
+      }) as unknown as XmlJobRow[];
 
     if (partner === 'jooble') {
       const fortyFiveDaysAgo = Date.now() - 45 * 86_400_000;

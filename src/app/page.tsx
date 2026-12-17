@@ -18,6 +18,7 @@ import {
   User,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { isStrictUsLocation } from '@/lib/jobs/usa';
 
 interface JobListing {
   id: string;
@@ -81,6 +82,10 @@ export default function HomePage() {
 
         const parsed: JobListing[] = rawRows
           .filter((row) => {
+            if (Boolean(row.removed_by_admin) || row.moderation_status === 'removed') return false;
+            const loc = readText(row.location) ?? '';
+            const sal = readText(row.salary_range);
+            if (Boolean(row.is_external) && !isStrictUsLocation(loc, sal)) return false;
             const exp = readText(row.expires_at);
             if (!exp) return true;
             const expMs = new Date(exp).getTime();

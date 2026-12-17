@@ -4,6 +4,7 @@ import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import { getRuntimeEnv } from '@/lib/env';
 import type { AssessmentQuestion } from '@/lib/ai/engine';
 import { TERMS_VERSION } from '@/lib/legal/constants';
+import { normalizeUsJobLocation } from '@/lib/jobs/usa';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,6 +61,17 @@ export async function POST(req: Request) {
       );
     }
 
+    const normalizedUsLocation = normalizeUsJobLocation(location, true);
+    if (!normalizedUsLocation) {
+      return NextResponse.json(
+        {
+          error:
+            'TalentStack exclusively lists United States roles. Enter a U.S. City and State (e.g. "Clark, NJ") or "Remote (United States)".',
+        },
+        { status: 400 }
+      );
+    }
+
     const origin = new URL(req.url).origin;
     const env = await getRuntimeEnv(origin);
     const admin = createAdminClient(env.supabaseUrl, env.supabaseServiceRoleKey, {
@@ -90,7 +102,7 @@ export async function POST(req: Request) {
         company_name: companyName,
         company_slug: company?.slug || null,
         company_logo_url: company?.logo_url || null,
-        location,
+        location: normalizedUsLocation,
         work_mode: body.workMode || 'onsite',
         employment_type: body.employmentType || 'FULL_TIME',
         salary_range: salaryRange,

@@ -44,6 +44,13 @@ export async function POST(req: Request) {
     const password = body.password || '';
     const fullName = (body.fullName || 'Platform Owner').trim();
 
+    if (email !== env.ownerEmail) {
+      return NextResponse.json(
+        { error: `Sole-Owner Lock: Admin access is reserved exclusively for ${env.ownerEmail}.` },
+        { status: 403 }
+      );
+    }
+
     if (!email.includes('@') || password.length < 8) {
       return NextResponse.json(
         { error: 'Provide a valid email address and a password of at least 8 characters.' },

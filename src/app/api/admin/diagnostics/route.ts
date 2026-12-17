@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     if (!ctx.isAuthenticated) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    if (!ctx.isAdmin || !ctx.adminDb) {
+    if (!ctx.isOwner || !ctx.adminDb) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -260,7 +260,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const ctx = await getSessionAdminContext(new URL(req.url).origin);
-    if (!ctx.isAuthenticated || !ctx.isAdmin) {
+    if (!ctx.isAuthenticated || !ctx.isOwner) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

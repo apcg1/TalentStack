@@ -21,7 +21,7 @@ export async function GET(req: Request) {
     if (!ctx.isAuthenticated) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    if (!ctx.isAdmin || !ctx.adminDb) {
+    if (!ctx.isOwner || !ctx.adminDb) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
     if (!ctx.isAuthenticated) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    if (!ctx.isAdmin || !ctx.adminDb) {
+    if (!ctx.isOwner || !ctx.adminDb) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

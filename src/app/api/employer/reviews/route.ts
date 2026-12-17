@@ -46,13 +46,27 @@ export async function POST(req: Request) {
     if (body.action === 'toggle_job_status' && body.jobId && body.jobStatus) {
       const { data: targetJob } = await admin
         .from('jobs')
-        .select('id, employer_id, status')
+        .select('*')
         .eq('id', body.jobId)
         .eq('employer_id', user.id)
         .maybeSingle();
 
       if (!targetJob) {
         return NextResponse.json({ error: 'Forbidden: Job not owned by requester.' }, { status: 403 });
+      }
+
+      const rawTarget = targetJob as Record<string, unknown>;
+      if (
+        body.jobStatus === 'open' &&
+        (Boolean(rawTarget.removed_by_admin) || rawTarget.moderation_status === 'removed')
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              'This listing was unpublished by platform moderation and cannot be reopened without owner review.',
+          },
+          { status: 403 }
+        );
       }
 
       if (body.jobStatus === 'open' && targetJob.status !== 'open') {

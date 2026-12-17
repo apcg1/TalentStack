@@ -12,6 +12,8 @@ export interface AdminUserRecord {
   isAdmin: boolean;
   emailConfirmed: boolean;
   isBanned: boolean;
+  warningCount: number;
+  lastWarningReason: string | null;
   createdAt: string;
   lastSignInAt: string | null;
   subscriptionTier: string;
@@ -34,7 +36,7 @@ export async function GET(req: Request) {
     if (!ctx.isAuthenticated) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    if (!ctx.isAdmin || !ctx.adminDb) {
+    if (!ctx.isOwner || !ctx.adminDb) {
       return NextResponse.json({ error: 'Forbidden: Super-Admin access required.' }, { status: 403 });
     }
 
@@ -81,10 +83,7 @@ export async function GET(req: Request) {
       const comp = companyMap.get(u.id);
       const emailLower = (u.email || '').toLowerCase();
       const rawRole = String(prof.role || u.user_metadata?.role || 'candidate');
-      const isAdmin =
-        Boolean(prof.is_admin) ||
-        rawRole === 'admin' ||
-        (Boolean(u.email_confirmed_at) && ctx.env.adminEmails.includes(emailLower));
+      const isAdmin = Boolean(u.email_confirmed_at) && emailLower === ctx.env.ownerEmail;
 
       const resolvedRole: 'admin' | 'employer' | 'candidate' = isAdmin
         ? 'admin'
@@ -106,6 +105,8 @@ export async function GET(req: Request) {
         isAdmin,
         emailConfirmed: Boolean(u.email_confirmed_at),
         isBanned,
+        warningCount: Number(prof.warning_count ?? 0),
+        lastWarningReason: prof.last_warning_reason ? String(prof.last_warning_reason) : null,
         createdAt: u.created_at,
         lastSignInAt: u.last_sign_in_at || null,
         subscriptionTier: String(prof.subscription_tier || 'none'),
@@ -146,7 +147,7 @@ export async function POST(req: Request) {
     if (!ctx.isAuthenticated) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    if (!ctx.isAdmin || !ctx.adminDb) {
+    if (!ctx.isOwner || !ctx.adminDb) {
       return NextResponse.json({ error: 'Forbidden: Super-Admin access required.' }, { status: 403 });
     }
 
@@ -154,6 +155,7 @@ export async function POST(req: Request) {
       action?:
         | 'create_user'
         | 'update_user'
+        | 'warn_user'
         | 'set_password'
         | 'send_reset_link'
         | 'toggle_ban'
@@ -173,6 +175,7 @@ export async function POST(req: Request) {
       billingCompany?: string;
       extendThirtyDays?: boolean;
       ban?: boolean;
+      warningReason?: string;
     };
 
     const db = ctx.adminDb;
@@ -181,8 +184,9 @@ export async function POST(req: Request) {
     if (body.action === 'create_user') {
       const email = (body.email || '').trim().toLowerCase();
       const password = body.password || '';
-      const role = body.role || 'employer';
-      const isAdmin = role === 'admin' || Boolean(body.isAdmin);
+      const isOwnerTarget = email === ctx.env.ownerEmail;
+      const role = body.role === 'admin' && !isOwnerTarget ? 'employer' : (body.role || 'employer');
+      const isAdmin = isOwnerTarget;
       const fullName = (body.fullName || '').trim();
 
       if (!email.includes('@') || password.length < 8) {
@@ -250,8 +254,16 @@ export async function POST(req: Request) {
 
     // 2. UPDATE USER SETTINGS, ROLE & SUBSCRIPTION SLOTS
     if (body.action === 'update_user') {
-      const nextRole = body.role || 'candidate';
-      const nextIsAdmin = nextRole === 'admin' || Boolean(body.isAdmin);
+      const targetEmailLower = (body.email || '').trim().toLowerCase();
+      const isOwnerTarget = targetId === ctx.userId || targetEmailLower === ctx.env.ownerEmail;
+      if (!isOwnerTarget && (body.role === 'admin' || body.isAdmin)) {
+        return NextResponse.json(
+          { error: `Sole-Owner Lock: Admin access is reserved exclusively for ${ctx.env.ownerEmail}.` },
+          { status: 403 }
+        );
+      }
+      const nextRole = isOwnerTarget ? 'admin' : body.role === 'employer' ? 'employer' : 'candidate';
+      const nextIsAdmin = isOwnerTarget;
 
       if (targetId === ctx.userId && !nextIsAdmin) {
         return NextResponse.json(
@@ -319,6 +331,63 @@ export async function POST(req: Request) {
       });
 
       return NextResponse.json({ ok: true });
+    }
+
+    // 2B. WARN USER ACCOUNT (SOLE OWNER ONLY)
+    if (body.action === 'warn_user') {
+      const reason = (body.warningReason || '').trim();
+      if (reason.length < 4) {
+        return NextResponse.json({ error: 'Enter a clear policy warning note.' }, { status: 400 });
+      }
+      const [{ data: profRow }, authUserRes] = await Promise.all([
+        db.from('profiles').select('warning_count, billing_email').eq('id', targetId).maybeSingle(),
+        db.auth.admin.getUserById(targetId),
+      ]);
+      const nextWarnings = Number(profRow?.warning_count ?? 0) + 1;
+      const { error: warnErr } = await db
+        .from('profiles')
+        .update({
+          warning_count: nextWarnings,
+          last_warning_reason: reason,
+          last_warned_at: new Date().toISOString(),
+        })
+        .eq('id', targetId);
+
+      if (warnErr) {
+        return NextResponse.json(
+          {
+            error: warnErr.message.includes('warning_count')
+              ? 'Run supabase/migration_v5_usa_and_owner_moderation.sql in Supabase first.'
+              : warnErr.message,
+          },
+          { status: 400 }
+        );
+      }
+
+      const recipient = profRow?.billing_email || authUserRes.data.user?.email || body.email || '';
+      let emailed = false;
+      if (recipient && ctx.env.resendApiKey) {
+        const sendRes = await sendTransactionalEmail(ctx.env, {
+          to: recipient,
+          subject: `[TalentStack Notice] Account Compliance Warning (#${nextWarnings})`,
+          html: `<div style="padding:24px;background:#0c142c;color:#f8fafc;font-family:system-ui,sans-serif;border-radius:14px;">
+            <h2 style="margin:0 0 10px;color:#ffffff;">Account Policy Warning (#${nextWarnings})</h2>
+            <p style="font-size:14px;color:#e2e8f0;">A policy warning has been recorded on your TalentStack account:</p>
+            <div style="padding:12px 16px;margin:14px 0;background:#060b19;border-left:3px solid #38bdf8;color:#fef3c7;">${reason}</div>
+          </div>`,
+        });
+        emailed = sendRes.ok;
+      }
+
+      await recordAdminAudit(db, {
+        adminId: ctx.userId,
+        adminEmail: ctx.email,
+        action: 'warn_user_account',
+        targetInfo: recipient || targetId,
+        metadata: { warningCount: nextWarnings, reason, emailed },
+      });
+
+      return NextResponse.json({ ok: true, warningCount: nextWarnings, emailed });
     }
 
     // 3. SET PASSWORD DIRECTLY
