@@ -45,6 +45,7 @@ export interface SyndicationConfig {
   enableJoobleUs: boolean;
   enableUsajobs: boolean;
   allowUsRemote: boolean;
+  autoTargetUserLocations: boolean;
   autoPurgeNonUsOnSync: boolean;
   targetStatesAndCitiesCsv: string;
   targetKeywordsCsv: string;
@@ -124,9 +125,10 @@ export const DEFAULT_SYNDICATION_CONFIG: SyndicationConfig = {
   enableJoobleUs: true,
   enableUsajobs: false,
   allowUsRemote: true,
+  autoTargetUserLocations: true,
   autoPurgeNonUsOnSync: true,
   targetStatesAndCitiesCsv:
-    'Newark, NJ; Clark, NJ; Jersey City, NJ; New York, NY; Philadelphia, PA; Chicago, IL; Dallas, TX; Atlanta, GA',
+    'United States; Newark, NJ; Jersey City, NJ; New York, NY; Philadelphia, PA; Chicago, IL; Dallas, TX; Atlanta, GA; Miami, FL; Los Angeles, CA',
   targetKeywordsCsv:
     'Operations, Logistics, Project Manager, Technician, Accounting, Sales, Engineering',
   maxJobsPerSync: 25,
@@ -147,6 +149,7 @@ export function sanitizeSyndicationConfig(
     enableJoobleUs: src.enableJoobleUs !== false,
     enableUsajobs: Boolean(src.enableUsajobs),
     allowUsRemote: src.allowUsRemote !== false,
+    autoTargetUserLocations: src.autoTargetUserLocations !== false,
     autoPurgeNonUsOnSync: src.autoPurgeNonUsOnSync !== false,
     targetStatesAndCitiesCsv:
       typeof src.targetStatesAndCitiesCsv === 'string' && src.targetStatesAndCitiesCsv.trim()

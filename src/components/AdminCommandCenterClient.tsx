@@ -1965,6 +1965,19 @@ export default function AdminCommandCenterClient({
                     />
                   </div>
                   <div className="space-y-2 pt-2">
+                    <label className="flex items-center gap-2 text-sky-200 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.autoTargetUserLocations !== false}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            autoTargetUserLocations: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Auto-Target Closest Cities to Candidates &amp; Employers (US+)</span>
+                    </label>
                     <label className="flex items-center gap-2 text-slate-100 cursor-pointer">
                       <input
                         type="checkbox"

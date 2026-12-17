@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   Briefcase,
@@ -15,10 +15,17 @@ import {
   Send,
   Sparkles,
   Star,
+  BookmarkCheck,
+  RotateCcw,
   Trash2,
   Users,
   X,
 } from 'lucide-react';
+import {
+  DEFAULT_EMPLOYER_VAULT_FILTERS,
+  EMPLOYER_FILTER_STORAGE_KEY,
+  type EmployerVaultFilterDefaults,
+} from '@/lib/jobs/us-geo';
 import CompanyBrandEditor, { type CompanyRecord } from '@/components/CompanyBrandEditor';
 import type { InterviewQuestionItem } from '@/lib/ai/engine';
 
@@ -110,8 +117,65 @@ export default function EmployerPortalClient({
     return m;
   });
 
+  const [savedVaultDefaults, setSavedVaultDefaults] = useState<EmployerVaultFilterDefaults>(
+    DEFAULT_EMPLOYER_VAULT_FILTERS
+  );
   const [stageFilter, setStageFilter] = useState('all');
+  const [jobRoleFilter, setJobRoleFilter] = useState('all');
+  const [minFitFilter, setMinFitFilter] = useState(0);
+  const [vaultSortBy, setVaultSortBy] = useState<'score_desc' | 'newest' | 'rating_desc'>(
+    'score_desc'
+  );
   const [searchQuery, setSearchQuery] = useState('');
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(EMPLOYER_FILTER_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<EmployerVaultFilterDefaults>;
+        const next: EmployerVaultFilterDefaults = {
+          stageFilter: parsed.stageFilter || 'all',
+          jobFilter: parsed.jobFilter || 'all',
+          minFitScore: Number(parsed.minFitScore || 0),
+          sortBy:
+            parsed.sortBy === 'newest' || parsed.sortBy === 'rating_desc'
+              ? parsed.sortBy
+              : 'score_desc',
+        };
+        setSavedVaultDefaults(next);
+        setStageFilter(next.stageFilter);
+        setJobRoleFilter(next.jobFilter);
+        setMinFitFilter(next.minFitScore);
+        setVaultSortBy(next.sortBy);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  async function handleSaveEmployerDefaultFilters() {
+    const next: EmployerVaultFilterDefaults = {
+      stageFilter,
+      jobFilter: jobRoleFilter,
+      minFitScore: minFitFilter,
+      sortBy: vaultSortBy,
+    };
+    setSavedVaultDefaults(next);
+    try {
+      window.localStorage.setItem(EMPLOYER_FILTER_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    await fetch('/api/preferences/filters', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save_employer_defaults',
+        employerFilters: next,
+      }),
+    }).catch(() => {});
+    setStatusToast('Saved current shortlist filters as your workspace default.');
+  }
   const [selectedApp, setSelectedApp] = useState<ApplicationItem | null>(initialApps[0] || null);
 
   const currentRev = selectedApp ? reviewMap[selectedApp.id] : undefined;
@@ -298,16 +362,36 @@ export default function EmployerPortalClient({
     }
   }
 
-  const visibleApps = apps.filter((a) => {
-    if (stageFilter !== 'all' && a.pipeline_stage !== stageFilter) return false;
-    if (!a.meets_employer_standards && stageFilter !== 'archived') return false;
-    if (searchQuery) {
-      const rev = reviewMap[a.id];
-      const hay = `${a.candidate_name} ${a.candidate_email} ${a.job_title} ${(rev?.tags || []).join(' ')}`.toLowerCase();
-      if (!hay.includes(searchQuery.toLowerCase())) return false;
-    }
-    return true;
-  });
+  const visibleApps = apps
+    .filter((a) => {
+      if (stageFilter !== 'all' && a.pipeline_stage !== stageFilter) return false;
+      if (jobRoleFilter !== 'all' && a.job_id !== jobRoleFilter) return false;
+      if (!a.meets_employer_standards && stageFilter !== 'archived') return false;
+      if (minFitFilter > 0) {
+        const bestScore = a.combined_score ?? a.match_score ?? 0;
+        if (bestScore < minFitFilter) return false;
+      }
+      if (searchQuery) {
+        const rev = reviewMap[a.id];
+        const hay = `${a.candidate_name} ${a.candidate_email} ${a.job_title} ${(rev?.tags || []).join(' ')}`.toLowerCase();
+        if (!hay.includes(searchQuery.toLowerCase())) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (vaultSortBy === 'rating_desc') {
+        const rA = reviewMap[a.id]?.overall_rating ?? 0;
+        const rB = reviewMap[b.id]?.overall_rating ?? 0;
+        if (rA !== rB) return rB - rA;
+      }
+      if (vaultSortBy === 'newest') {
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
+      const sA = a.combined_score ?? a.match_score ?? 0;
+      const sB = b.combined_score ?? b.match_score ?? 0;
+      if (sA !== sB) return sB - sA;
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
 
   const openJobsCount = jobs.filter((j) => j.status === 'open').length;
 
@@ -383,30 +467,100 @@ export default function EmployerPortalClient({
         {tab === 'vault' && (
           <div className="grid lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-5 cobalt-card p-5 rounded-2xl space-y-4">
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-sky-300 absolute left-3 top-3" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search name, role, or tag..."
-                    className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
-                  />
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-sky-300 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search name, role, or tag..."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                    />
+                  </div>
+                  <select
+                    value={stageFilter}
+                    onChange={(e) => setStageFilter(e.target.value)}
+                    className="px-2.5 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                  >
+                    <option value="all">All Stages</option>
+                    <option value="new">New</option>
+                    <option value="screened">Shortlisted</option>
+                    <option value="interviewing">Interviewing</option>
+                    <option value="offer">Offer</option>
+                    <option value="hired">Hired</option>
+                    <option value="archived">Archived</option>
+                  </select>
                 </div>
-                <select
-                  value={stageFilter}
-                  onChange={(e) => setStageFilter(e.target.value)}
-                  className="px-2.5 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
-                >
-                  <option value="all">All Qualified</option>
-                  <option value="new">New</option>
-                  <option value="screened">Shortlisted</option>
-                  <option value="interviewing">Interviewing</option>
-                  <option value="offer">Offer</option>
-                  <option value="hired">Hired</option>
-                  <option value="archived">Archived</option>
-                </select>
+
+                <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  <select
+                    value={jobRoleFilter}
+                    onChange={(e) => setJobRoleFilter(e.target.value)}
+                    aria-label="Filter by role"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#060b19] border border-blue-400/30 text-white"
+                  >
+                    <option value="all">All Roles</option>
+                    {jobs.map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.title}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={minFitFilter}
+                    onChange={(e) => setMinFitFilter(Number(e.target.value) || 0)}
+                    aria-label="Minimum fit score"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#060b19] border border-blue-400/30 text-white"
+                  >
+                    <option value={0}>Any Score</option>
+                    <option value={70}>70%+ Match</option>
+                    <option value={80}>80%+ Match</option>
+                    <option value={90}>90%+ Match</option>
+                  </select>
+
+                  <select
+                    value={vaultSortBy}
+                    onChange={(e) =>
+                      setVaultSortBy(
+                        e.target.value as 'score_desc' | 'newest' | 'rating_desc'
+                      )
+                    }
+                    aria-label="Sort candidates"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#060b19] border border-blue-400/30 text-white"
+                  >
+                    <option value="score_desc">Highest Fit</option>
+                    <option value="rating_desc">Top Rated</option>
+                    <option value="newest">Newest</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between pt-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveEmployerDefaultFilters()}
+                    className="inline-flex items-center gap-1 font-bold text-sky-300 hover:underline cursor-pointer"
+                  >
+                    <BookmarkCheck className="w-3.5 h-3.5" />
+                    Save as Default Filter
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setStageFilter(savedVaultDefaults.stageFilter);
+                      setJobRoleFilter(savedVaultDefaults.jobFilter);
+                      setMinFitFilter(savedVaultDefaults.minFitScore);
+                      setVaultSortBy(savedVaultDefaults.sortBy);
+                    }}
+                    className="inline-flex items-center gap-1 text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset to Default
+                  </button>
+                </div>
               </div>
 
               {visibleApps.length === 0 ? (

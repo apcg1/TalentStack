@@ -11,13 +11,16 @@ import {
   Shield,
   Sliders,
   Sparkles,
+  MapPin,
   Trash2,
 } from 'lucide-react';
 import type { AssessmentQuestion } from '@/lib/ai/engine';
+import type { NearbyCityOption } from '@/lib/jobs/us-geo';
 
 interface Props {
   defaultCompanyName: string;
   defaultLocation: string;
+  nearbyTargetCities?: NearbyCityOption[];
   slotsRemaining: number;
   subscriptionTier: string;
 }
@@ -25,6 +28,7 @@ interface Props {
 export default function PostJobStudioClient({
   defaultCompanyName,
   defaultLocation,
+  nearbyTargetCities = [],
   slotsRemaining,
 }: Props) {
   const router = useRouter();
@@ -63,6 +67,7 @@ export default function PostJobStudioClient({
   const [generatingTest, setGeneratingTest] = useState(false);
   const [employerAttested, setEmployerAttested] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [savedDefaultLocMsg, setSavedDefaultLocMsg] = useState('');
   const [error, setError] = useState('');
 
   const parsedSkills = skillsInput
@@ -274,17 +279,46 @@ export default function PostJobStudioClient({
 
             <div className="grid sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-200 mb-1">
-                  City, State (or Remote) *
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-200">
+                    U.S. City, State (or US Remote) *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!location.trim()) return;
+                      await fetch('/api/preferences/filters', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'save_job_defaults',
+                          preferredLocation: location.trim(),
+                          filters: { useAutoLocation: false, anchorLocation: location.trim() },
+                        }),
+                      }).catch(() => {});
+                      setSavedDefaultLocMsg(`Saved ${location.trim()} as default.`);
+                    }}
+                    className="text-[11px] font-bold text-sky-300 hover:underline cursor-pointer"
+                  >
+                    Set as Default
+                  </button>
+                </div>
                 <input
                   type="text"
                   required
                   value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  placeholder="Clark, NJ"
+                  onChange={(e) => {
+                    setLocation(e.target.value);
+                    setSavedDefaultLocMsg('');
+                  }}
+                  placeholder="e.g. Clark, NJ or Remote (United States)"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-sm text-white"
                 />
+                {savedDefaultLocMsg && (
+                  <div className="text-[11px] text-sky-300 mt-1 font-semibold">
+                    {savedDefaultLocMsg}
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-200 mb-1">Work Mode</label>
@@ -313,6 +347,46 @@ export default function PostJobStudioClient({
                 </select>
               </div>
             </div>
+
+            {nearbyTargetCities.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-slate-300 font-semibold inline-flex items-center gap-1 mr-1">
+                  <MapPin className="w-3 h-3 text-sky-300" />
+                  Closest Target Cities:
+                </span>
+                {nearbyTargetCities.map((c) => (
+                  <button
+                    key={c.label}
+                    type="button"
+                    onClick={() => {
+                      setLocation(c.label);
+                      if (workMode === 'remote') setWorkMode('onsite');
+                    }}
+                    className={`px-2.5 py-0.5 rounded-full border cursor-pointer transition ${
+                      location === c.label
+                        ? 'bg-blue-600/35 border-sky-300 text-white font-bold'
+                        : 'bg-[#060b19] border-blue-400/25 text-slate-200 hover:border-sky-300/60'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocation('Remote (United States)');
+                    setWorkMode('remote');
+                  }}
+                  className={`px-2.5 py-0.5 rounded-full border cursor-pointer transition ${
+                    location === 'Remote (United States)'
+                      ? 'bg-blue-600/35 border-sky-300 text-white font-bold'
+                      : 'bg-[#060b19] border-blue-400/25 text-sky-200 hover:border-sky-300/60'
+                  }`}
+                >
+                  Remote (United States)
+                </button>
+              </div>
+            )}
 
             <div className="grid sm:grid-cols-3 gap-4">
               <div>

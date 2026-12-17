@@ -8,6 +8,10 @@ import {
   normalizeUsJobLocation,
   stripHtmlToText,
 } from '@/lib/jobs/usa';
+import {
+  getClosestTargetUsCities,
+  resolveUsLocationCoordinates,
+} from '@/lib/jobs/us-geo';
 import { sanitizeExternalHttpUrl, timingSafeEqualStrings } from '@/lib/security/tokens';
 
 export const dynamic = 'force-dynamic';
@@ -529,7 +533,58 @@ async function runSync(req: Request) {
       });
     }
 
-    const locations = parseList(cfg.targetStatesAndCitiesCsv, /[;\n]+/);
+    // Build US+ Target Cities: combine configured US baseline + closest metro cities to active Employers & Candidates!
+    const seedLocations = parseList(cfg.targetStatesAndCitiesCsv, /[;\n]+/);
+    const dynamicUserCities: string[] = [];
+
+    if (cfg.autoTargetUserLocations) {
+      const [{ data: companyLocs }, { data: directJobLocs }, { data: profileLocs }] =
+        await Promise.all([
+          adminDb.from('companies').select('hq_location').limit(40),
+          adminDb
+            .from('jobs')
+            .select('location')
+            .eq('is_external', false)
+            .eq('status', 'open')
+            .limit(40),
+          adminDb.from('profiles').select('*').limit(80),
+        ]);
+
+      const rawUserLocations: string[] = [];
+      for (const c of companyLocs || []) {
+        if (c.hq_location) rawUserLocations.push(String(c.hq_location));
+      }
+      for (const j of directJobLocs || []) {
+        if (j.location) rawUserLocations.push(String(j.location));
+      }
+      for (const p of (profileLocs || []) as Array<Record<string, unknown>>) {
+        if (typeof p.preferred_location === 'string' && p.preferred_location.trim()) {
+          rawUserLocations.push(p.preferred_location.trim());
+        }
+      }
+
+      for (const rawLoc of rawUserLocations) {
+        const pt = resolveUsLocationCoordinates(rawLoc);
+        if (pt.lat !== null && pt.lon !== null) {
+          const nearby = getClosestTargetUsCities(pt.lat, pt.lon, 2, 75);
+          for (const nb of nearby) {
+            dynamicUserCities.push(nb.label);
+          }
+        }
+      }
+    }
+
+    // Deduplicate while prioritizing closest active user cities first, then US+ seed cities
+    const seenLoc = new Set<string>();
+    const locations: string[] = [];
+    for (const candidateLoc of [...dynamicUserCities, ...seedLocations]) {
+      const key = candidateLoc.toLowerCase();
+      if (!seenLoc.has(key)) {
+        seenLoc.add(key);
+        locations.push(candidateLoc);
+      }
+    }
+
     const keywords = parseList(cfg.targetKeywordsCsv, /[,;\n]+/);
 
     const [adzuna, jooble, usajobs, muse, remotive] = await Promise.all([
@@ -617,6 +672,7 @@ async function runSync(req: Request) {
     return NextResponse.json({
       ok: true,
       strictUsaOnly: true,
+      activeTargetCities: locations.slice(0, 12),
       inserted: insertedCount,
       insertedBySource,
       rejectedNonUsCount,
