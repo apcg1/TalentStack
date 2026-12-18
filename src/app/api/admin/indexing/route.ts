@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getSessionAdminContext, recordAdminAudit } from '@/lib/security/admin';
 import {
+  getGoogleIndexingMetadata,
+  getGoogleIndexingServiceEmail,
   hasGoogleIndexingCredentials,
   notifyGoogleIndexing,
   notifyIndexNow,
@@ -8,6 +10,15 @@ import {
 } from '@/lib/seo/indexing';
 
 export const dynamic = 'force-dynamic';
+
+function resolveTargetJobUrl(siteUrl: string, rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const cleanId = trimmed.replace(/^\/+/, '').replace(/^jobs\//i, '');
+  return `${siteUrl}/jobs/${cleanId}`;
+}
 
 export async function POST(req: Request) {
   try {
@@ -24,13 +35,45 @@ export async function POST(req: Request) {
     }
 
     const body = (await req.json().catch(() => ({}))) as {
-      action?: 'push_open_jobs' | 'push_single_job';
+      action?: 'push_open_jobs' | 'push_single_job' | 'inspect_metadata';
+      jobIdOrUrl?: string;
       jobId?: string;
       notificationType?: IndexingNotificationType;
     };
 
     const hasGoogle = hasGoogleIndexingCredentials(ctx.env);
     const hasIndexNow = Boolean(ctx.env.indexNowApiKey);
+    const serviceEmail = getGoogleIndexingServiceEmail(ctx.env);
+
+    // 1. INSPECT GOOGLE INDEXING METADATA FOR A SINGLE JOB URL
+    if (body.action === 'inspect_metadata') {
+      const targetRaw = (body.jobIdOrUrl || body.jobId || '').trim();
+      if (!targetRaw) {
+        return NextResponse.json(
+          { error: 'Enter a direct job ID or /jobs/[id] URL to inspect.' },
+          { status: 400 }
+        );
+      }
+      if (!hasGoogle) {
+        return NextResponse.json(
+          {
+            error:
+              'Add GOOGLE_SERVICE_ACCOUNT_JSON in Cloudflare Variables & Secrets to query Google Indexing metadata.',
+          },
+          { status: 400 }
+        );
+      }
+
+      const targetUrl = resolveTargetJobUrl(ctx.env.siteUrl, targetRaw);
+      const meta = await getGoogleIndexingMetadata(ctx.env, targetUrl);
+      return NextResponse.json({
+        ok: meta.ok,
+        serviceEmail,
+        url: targetUrl,
+        metadata: meta,
+        error: meta.error,
+      });
+    }
 
     if (!hasGoogle && !hasIndexNow) {
       return NextResponse.json(
@@ -42,8 +85,10 @@ export async function POST(req: Request) {
       );
     }
 
-    if (body.action === 'push_single_job' && body.jobId) {
-      const targetUrl = `${ctx.env.siteUrl}/jobs/${body.jobId.trim()}`;
+    // 2. PUSH SINGLE JOB URL (URL_UPDATED OR URL_DELETED)
+    const singleTarget = (body.jobIdOrUrl || body.jobId || '').trim();
+    if (body.action === 'push_single_job' && singleTarget) {
+      const targetUrl = resolveTargetJobUrl(ctx.env.siteUrl, singleTarget);
       const nType = body.notificationType || 'URL_UPDATED';
       const [gRes, iRes] = await Promise.all([
         notifyGoogleIndexing(ctx.env, targetUrl, nType),
@@ -54,19 +99,21 @@ export async function POST(req: Request) {
         adminId: ctx.userId,
         adminEmail: ctx.email,
         action: 'push_single_job_indexing',
-        targetInfo: targetUrl,
+        targetInfo: `${nType} → ${targetUrl}`,
         metadata: { google: gRes, indexNow: iRes },
       });
 
       return NextResponse.json({
         ok: true,
+        serviceEmail,
         url: targetUrl,
+        notificationType: nType,
         google: gRes,
         indexNow: iRes,
       });
     }
 
-    // Default: Bulk push up to 35 open, unflagged, unremoved direct employer US jobs
+    // 3. BULK PUSH OPEN DIRECT US EMPLOYER JOBS (Excludes external redirects & flagged/removed jobs)
     const { data: openJobs, error: jobsErr } = await ctx.adminDb
       .from('jobs')
       .select('*')
@@ -115,6 +162,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
+      serviceEmail,
       eligibleDirectJobs: eligibleUrls.length,
       googlePushed: googleSuccessCount,
       googleSkipped: !hasGoogle,

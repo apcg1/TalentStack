@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSessionAdminContext, recordAdminAudit } from '@/lib/security/admin';
 import { isStrictUsLocation } from '@/lib/jobs/usa';
 import { sendTransactionalEmail } from '@/lib/email/resend';
-import { notifySearchEnginesForJob } from '@/lib/seo/indexing';
+import { scheduleJobIndexingHook } from '@/lib/seo/indexing';
 
 export const dynamic = 'force-dynamic';
 
@@ -335,7 +335,7 @@ export async function POST(req: Request) {
       }
 
       if (!Boolean(jobRec.is_external)) {
-        notifySearchEnginesForJob(ctx.env, jobId, 'URL_DELETED').catch(() => {});
+        await scheduleJobIndexingHook(ctx.env, jobId, 'URL_DELETED');
       }
 
       await recordAdminAudit(db, {
@@ -366,7 +366,7 @@ export async function POST(req: Request) {
       }
 
       if (!Boolean(jobRec.is_external)) {
-        notifySearchEnginesForJob(ctx.env, jobId, 'URL_UPDATED').catch(() => {});
+        await scheduleJobIndexingHook(ctx.env, jobId, 'URL_UPDATED');
       }
 
       await recordAdminAudit(db, {
@@ -384,7 +384,7 @@ export async function POST(req: Request) {
       if (delErr) return NextResponse.json({ error: delErr.message }, { status: 500 });
 
       if (!Boolean(jobRec.is_external)) {
-        notifySearchEnginesForJob(ctx.env, jobId, 'URL_DELETED').catch(() => {});
+        await scheduleJobIndexingHook(ctx.env, jobId, 'URL_DELETED');
       }
 
       await recordAdminAudit(db, {

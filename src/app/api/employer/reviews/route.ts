@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { createClient as createServerSupabase } from '@/lib/supabase/server';
 import { getRuntimeEnv } from '@/lib/env';
-import { notifySearchEnginesForJob } from '@/lib/seo/indexing';
+import { scheduleJobIndexingHook } from '@/lib/seo/indexing';
 
 export const dynamic = 'force-dynamic';
 
@@ -103,11 +103,11 @@ export async function POST(req: Request) {
         .eq('employer_id', user.id);
 
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-      notifySearchEnginesForJob(
+      await scheduleJobIndexingHook(
         env,
         String(targetJob.id),
         body.jobStatus === 'open' ? 'URL_UPDATED' : 'URL_DELETED'
-      ).catch(() => {});
+      );
       return NextResponse.json({ ok: true });
     }
 

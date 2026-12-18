@@ -50,6 +50,7 @@ import {
 import type { AdminUserRecord } from '@/app/api/admin/users/route';
 import type { DiagnosticCheckResult } from '@/app/api/admin/diagnostics/route';
 import type { AdminModeratedJob } from '@/app/api/admin/jobs/route';
+import type { AtsBoardDiagnostic } from '@/lib/jobs/ats';
 
 interface Props {
   initialAuthenticated: boolean;
@@ -226,8 +227,14 @@ export default function AdminCommandCenterClient({
   const [modReason, setModReason] = useState('');
   const [modActionBusy, setModActionBusy] = useState(false);
 
+  const [testingAts, setTestingAts] = useState(false);
+  const [atsDiagnostics, setAtsDiagnostics] = useState<AtsBoardDiagnostic[]>([]);
+
   const [pushingIndexing, setPushingIndexing] = useState(false);
   const [indexingBanner, setIndexingBanner] = useState('');
+  const [singleIndexTarget, setSingleIndexTarget] = useState('');
+  const [singleIndexBusy, setSingleIndexBusy] = useState(false);
+  const [singleIndexReport, setSingleIndexReport] = useState('');
 
   const [liveEnvFlags, setLiveEnvFlags] = useState<{
     hasSquareApplicationId: boolean;
@@ -241,6 +248,7 @@ export default function AdminCommandCenterClient({
     hasMuseKey?: boolean;
     hasTalentComFeed?: boolean;
     hasGoogleIndexing?: boolean;
+    googleServiceEmail?: string | null;
     hasIndexNowKey?: boolean;
     resendFromEmail: string;
     siteUrl: string;
@@ -692,6 +700,83 @@ export default function AdminCommandCenterClient({
       setErrorBanner(err instanceof Error ? err.message : 'Indexing push failed.');
     } finally {
       setPushingIndexing(false);
+    }
+  }
+
+  async function handleTestAtsBoardsLive() {
+    setTestingAts(true);
+    setErrorBanner('');
+    try {
+      const res = await fetch('/api/admin/ats-test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          enableGreenhouseUs: syndicationConfig.enableGreenhouseUs,
+          greenhouseBoardsCsv: syndicationConfig.greenhouseBoardsCsv,
+          enableLeverUs: syndicationConfig.enableLeverUs,
+          leverSitesCsv: syndicationConfig.leverSitesCsv,
+          enableAshbyUs: syndicationConfig.enableAshbyUs,
+          ashbyBoardsCsv: syndicationConfig.ashbyBoardsCsv,
+          allowUsRemote: syndicationConfig.allowUsRemote,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'ATS board probe failed.');
+      setAtsDiagnostics((data.diagnostics || []) as AtsBoardDiagnostic[]);
+      setToast(
+        `Verified ${data.healthyBoards ?? 0}/${data.totalBoardsChecked ?? 0} Greenhouse/Lever/Ashby boards (${data.totalUsEligible ?? 0} live U.S. roles ready).`
+      );
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'ATS board test failed.');
+    } finally {
+      setTestingAts(false);
+    }
+  }
+
+  async function handleSingleJobIndexing(
+    mode: 'push_update' | 'push_delete' | 'inspect_metadata'
+  ) {
+    if (!singleIndexTarget.trim()) return;
+    setSingleIndexBusy(true);
+    setSingleIndexReport('');
+    setErrorBanner('');
+    try {
+      const payload =
+        mode === 'inspect_metadata'
+          ? { action: 'inspect_metadata', jobIdOrUrl: singleIndexTarget.trim() }
+          : {
+              action: 'push_single_job',
+              jobIdOrUrl: singleIndexTarget.trim(),
+              notificationType: mode === 'push_delete' ? 'URL_DELETED' : 'URL_UPDATED',
+            };
+
+      const res = await fetch('/api/admin/indexing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Google Indexing call failed.');
+
+      if (mode === 'inspect_metadata') {
+        const upd = data.metadata?.latestUpdate?.notifyTime;
+        const rem = data.metadata?.latestRemove?.notifyTime;
+        setSingleIndexReport(
+          data.metadata?.ok
+            ? `Metadata for ${data.url} — Latest Update: ${upd || 'None recorded'} • Latest Delete: ${rem || 'None recorded'}`
+            : `Google Metadata Response: ${data.error || 'No prior notification recorded yet.'}`
+        );
+      } else {
+        const gOk = data.google?.ok;
+        const gMsg = gOk
+          ? `Google Indexing ${data.notificationType} accepted (${data.google?.notifyTime || 'OK'})`
+          : `Google: ${data.google?.error || 'Skipped'}`;
+        setSingleIndexReport(`${data.url} → ${gMsg}`);
+      }
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Indexing verification failed.');
+    } finally {
+      setSingleIndexBusy(false);
     }
   }
 
@@ -1944,20 +2029,32 @@ export default function AdminCommandCenterClient({
 
                 {/* PANEL 2: DIRECT US EMPLOYER ATS HARVESTER (NO API KEYS NEEDED) */}
                 <div className="cobalt-card p-6 rounded-2xl space-y-4">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div>
                       <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
                         <Building2 className="w-5 h-5 text-sky-300" />
-                        2. Direct US Employer ATS Harvester (No API Keys Needed)
+                        2. Direct Greenhouse &amp; Lever US Employer ATS Fetcher
                       </h3>
-                      <span className="cobalt-pill px-2.5 py-0.5 rounded-full text-[10px] font-bold">
-                        Direct Apply Links
-                      </span>
+                      <p className="text-xs text-slate-200 mt-1">
+                        Paste bare employer slugs OR full{' '}
+                        <code className="text-sky-200">boards.greenhouse.io/...</code> /{' '}
+                        <code className="text-sky-200">jobs.lever.co/...</code> career URLs (comma
+                        or line separated). No API keys needed.
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-200 mt-1">
-                      Enter any US company&apos;s public Greenhouse, Lever, or Ashby career board
-                      slugs (comma-separated) to pull their live US jobs straight from the source.
-                    </p>
+                    <button
+                      type="button"
+                      disabled={testingAts}
+                      onClick={() => void handleTestAtsBoardsLive()}
+                      className="px-3.5 py-2 rounded-xl bg-[#0c142c] border border-sky-300/45 hover:border-sky-300 text-xs font-bold text-sky-200 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      {testingAts ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 text-sky-300" />
+                      )}
+                      Test Greenhouse &amp; Lever Slugs
+                    </button>
                   </div>
 
                   <div className="space-y-3 text-xs">
@@ -2040,11 +2137,51 @@ export default function AdminCommandCenterClient({
                             leverSitesCsv: e.target.value,
                           })
                         }
-                        placeholder="Enter US company Lever slugs (comma-separated)..."
+                        placeholder="e.g. palantir, coalfire, provectus, lifestance or https://jobs.lever.co/..."
                         className="w-full px-3 py-2 rounded-lg bg-[#0c142c] border border-blue-400/30 text-xs text-white"
                       />
                     </div>
                   </div>
+
+                  {atsDiagnostics.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-[#060b19] border border-sky-300/40 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-extrabold text-sky-300">
+                        <span>Live Greenhouse / Lever / Ashby Board Probe</span>
+                        <button
+                          type="button"
+                          onClick={() => setAtsDiagnostics([])}
+                          className="text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                      <div className="space-y-1.5 max-h-52 overflow-y-auto text-[11px]">
+                        {atsDiagnostics.map((d) => (
+                          <div
+                            key={`${d.provider}:${d.slug}`}
+                            className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0c142c] border border-blue-400/20"
+                          >
+                            <div>
+                              <span className="uppercase font-bold text-sky-300 mr-1.5">
+                                [{d.provider}]
+                              </span>
+                              <strong className="text-white">{d.companyName}</strong>{' '}
+                              <span className="text-slate-300">({d.slug})</span>
+                            </div>
+                            <div className="font-semibold">
+                              {d.ok ? (
+                                <span className="text-sky-200">
+                                  {d.usEligible} U.S. roles / {d.totalFetched} total
+                                </span>
+                              ) : (
+                                <span className="text-red-200">{d.error || `HTTP ${d.httpStatus}`}</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Shared US+ Cities, Keywords & Caps */}
                   <div className="space-y-3 pt-2 border-t border-blue-400/20">
@@ -2202,6 +2339,30 @@ export default function AdminCommandCenterClient({
                     <span>Auto-Ping Google &amp; IndexNow on Direct Job Publish / Close</span>
                   </label>
 
+                  {liveEnvFlags?.googleServiceEmail && (
+                    <div className="p-3 rounded-xl bg-[#060b19] border border-sky-300/35 space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 font-bold text-sky-200">
+                        <span>Search Console Delegated Owner Email:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(
+                              liveEnvFlags.googleServiceEmail || ''
+                            );
+                            setToast('Copied Google Service Account email for Search Console.');
+                          }}
+                          className="inline-flex items-center gap-1 text-white hover:text-sky-300 cursor-pointer"
+                        >
+                          <Copy className="w-3 h-3" />
+                          Copy Email
+                        </button>
+                      </div>
+                      <div className="font-mono text-slate-200 break-all">
+                        {liveEnvFlags.googleServiceEmail}
+                      </div>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     disabled={pushingIndexing}
@@ -2215,6 +2376,50 @@ export default function AdminCommandCenterClient({
                     )}
                     Push Open Direct Jobs to Google &amp; IndexNow Now
                   </button>
+
+                  <div className="pt-2 border-t border-blue-400/20 space-y-2">
+                    <label className="block text-[11px] font-semibold text-slate-200">
+                      Test or Inspect Single Direct Job URL / ID on Google Indexing API
+                    </label>
+                    <input
+                      type="text"
+                      value={singleIndexTarget}
+                      onChange={(e) => setSingleIndexTarget(e.target.value)}
+                      placeholder="Paste job UUID or https://.../jobs/[id]"
+                      className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                    />
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        disabled={singleIndexBusy || !singleIndexTarget.trim()}
+                        onClick={() => void handleSingleJobIndexing('push_update')}
+                        className="px-2.5 py-2 rounded-lg bg-[#0c142c] border border-sky-300/45 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                      >
+                        URL_UPDATED
+                      </button>
+                      <button
+                        type="button"
+                        disabled={singleIndexBusy || !singleIndexTarget.trim()}
+                        onClick={() => void handleSingleJobIndexing('push_delete')}
+                        className="px-2.5 py-2 rounded-lg bg-[#0c142c] border border-amber-400/40 text-[11px] font-bold text-amber-100 cursor-pointer disabled:opacity-50"
+                      >
+                        URL_DELETED
+                      </button>
+                      <button
+                        type="button"
+                        disabled={singleIndexBusy || !singleIndexTarget.trim()}
+                        onClick={() => void handleSingleJobIndexing('inspect_metadata')}
+                        className="px-2.5 py-2 rounded-lg bg-[#0c142c] border border-blue-400/35 text-[11px] font-bold text-sky-200 cursor-pointer disabled:opacity-50"
+                      >
+                        Check Status
+                      </button>
+                    </div>
+                    {singleIndexReport && (
+                      <div className="p-2.5 rounded-lg bg-[#060b19] border border-sky-300/35 text-[11px] text-sky-100 break-words">
+                        {singleIndexReport}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Outbound Employer Marketing XML Feeds Card */}

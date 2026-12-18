@@ -140,9 +140,9 @@ export const DEFAULT_SYNDICATION_CONFIG: SyndicationConfig = {
   enablePartnerFeedsUs: true,
   partnerFeedUrlsCsv: '',
   enableGreenhouseUs: true,
-  greenhouseBoardsCsv: 'cloudflare, datadog, toast, gusto',
-  enableLeverUs: false,
-  leverSitesCsv: '',
+  greenhouseBoardsCsv: 'cloudflare, datadog, toast, gusto, roku, texasairsystems, aclunj',
+  enableLeverUs: true,
+  leverSitesCsv: 'palantir, coalfire, provectus, lifestance',
   enableAshbyUs: true,
   ashbyBoardsCsv: 'ramp, linear',
   allowUsRemote: true,
@@ -180,9 +180,11 @@ export function sanitizeSyndicationConfig(
       typeof src.greenhouseBoardsCsv === 'string'
         ? src.greenhouseBoardsCsv.trim()
         : DEFAULT_SYNDICATION_CONFIG.greenhouseBoardsCsv,
-    enableLeverUs: Boolean(src.enableLeverUs),
+    enableLeverUs: src.enableLeverUs !== false,
     leverSitesCsv:
-      typeof src.leverSitesCsv === 'string' ? src.leverSitesCsv.trim() : '',
+      typeof src.leverSitesCsv === 'string'
+        ? src.leverSitesCsv.trim()
+        : DEFAULT_SYNDICATION_CONFIG.leverSitesCsv,
     enableAshbyUs: src.enableAshbyUs !== false,
     ashbyBoardsCsv:
       typeof src.ashbyBoardsCsv === 'string'

@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { getRuntimeEnv } from '@/lib/env';
 import { SUBSCRIPTION_PLANS, type SubscriptionPlanKey } from '@/lib/billing/plans';
 import { buildDunningAlertEmail, sendTransactionalEmail } from '@/lib/email/resend';
+import { scheduleJobIndexingHook } from '@/lib/seo/indexing';
 import {
   deriveSquareIdempotencyKey,
   fulfillSubscriptionOrder,
@@ -57,12 +58,16 @@ export async function POST(req: Request) {
           .eq('id', prof.id);
 
         if (!cancelErr) {
-          await admin
+          const { data: closedBillingJobs } = await admin
             .from('jobs')
             .update({ status: 'closed', paused_by_billing: true })
             .eq('employer_id', prof.id)
             .eq('is_external', false)
-            .eq('status', 'open');
+            .eq('status', 'open')
+            .select('id');
+          for (const cj of closedBillingJobs || []) {
+            await scheduleJobIndexingHook(env, String(cj.id), 'URL_DELETED');
+          }
           pausedExpired++;
         }
         continue;
@@ -200,12 +205,16 @@ export async function POST(req: Request) {
         .eq('id', exp.id);
 
       if (!deactErr) {
-        await admin
+        const { data: graceClosedJobs } = await admin
           .from('jobs')
           .update({ status: 'closed', paused_by_billing: true })
           .eq('employer_id', exp.id)
           .eq('is_external', false)
-          .eq('status', 'open');
+          .eq('status', 'open')
+          .select('id');
+        for (const gj of graceClosedJobs || []) {
+          await scheduleJobIndexingHook(env, String(gj.id), 'URL_DELETED');
+        }
         pausedExpired++;
       }
     }

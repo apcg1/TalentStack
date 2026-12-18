@@ -1,3 +1,5 @@
+import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { loadSyndicationConfig } from '@/lib/ai/config';
 import type { RuntimeEnv } from '@/lib/env';
 
 export type IndexingNotificationType = 'URL_UPDATED' | 'URL_DELETED';
@@ -7,7 +9,22 @@ interface GoogleServiceCredentials {
   privateKeyPem: string;
 }
 
-let cachedGoogleToken: { token: string; expiresAt: number } | null = null;
+export interface GooglePublishResult {
+  ok: boolean;
+  skipped?: boolean;
+  notifyTime?: string;
+  error?: string;
+}
+
+export interface GoogleMetadataResult {
+  ok: boolean;
+  url?: string;
+  latestUpdate?: { type?: string; notifyTime?: string };
+  latestRemove?: { type?: string; notifyTime?: string };
+  error?: string;
+}
+
+let cachedGoogleToken: { clientEmail: string; token: string; expiresAt: number } | null = null;
 
 function base64UrlEncodeBytes(bytes: Uint8Array): string {
   let binary = '';
@@ -70,10 +87,18 @@ export function hasGoogleIndexingCredentials(env: RuntimeEnv): boolean {
   return resolveGoogleIndexingCredentials(env) !== null;
 }
 
+export function getGoogleIndexingServiceEmail(env: RuntimeEnv): string | null {
+  return resolveGoogleIndexingCredentials(env)?.clientEmail ?? null;
+}
+
 async function getGoogleIndexingAccessToken(
   creds: GoogleServiceCredentials
 ): Promise<string> {
-  if (cachedGoogleToken && cachedGoogleToken.expiresAt > Date.now()) {
+  if (
+    cachedGoogleToken &&
+    cachedGoogleToken.clientEmail === creds.clientEmail &&
+    cachedGoogleToken.expiresAt > Date.now()
+  ) {
     return cachedGoogleToken.token;
   }
 
@@ -131,17 +156,22 @@ async function getGoogleIndexingAccessToken(
   }
 
   cachedGoogleToken = {
+    clientEmail: creds.clientEmail,
     token: tokenData.access_token,
     expiresAt: Date.now() + Math.max(300, (tokenData.expires_in || 3600) - 180) * 1000,
   };
   return tokenData.access_token;
 }
 
+/**
+ * Publishes URL_UPDATED or URL_DELETED to Google Web Search Indexing API v3
+ * (https://indexing.googleapis.com/v3/urlNotifications:publish).
+ */
 export async function notifyGoogleIndexing(
   env: RuntimeEnv,
   targetUrl: string,
   action: IndexingNotificationType = 'URL_UPDATED'
-): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
+): Promise<GooglePublishResult> {
   const creds = resolveGoogleIndexingCredentials(env);
   if (!creds) {
     return { ok: false, skipped: true, error: 'Google Indexing credentials not configured.' };
@@ -161,21 +191,86 @@ export async function notifyGoogleIndexing(
       }),
     });
 
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as {
-        error?: { message?: string };
+    const data = (await res.json().catch(() => ({}))) as {
+      urlNotificationMetadata?: {
+        latestUpdate?: { notifyTime?: string };
+        latestRemove?: { notifyTime?: string };
       };
+      error?: { message?: string };
+    };
+
+    if (!res.ok) {
       return {
         ok: false,
-        error: errBody.error?.message || `Google Indexing HTTP ${res.status}`,
+        error: data.error?.message || `Google Indexing HTTP ${res.status}`,
       };
     }
 
-    return { ok: true };
+    const notifyTime =
+      action === 'URL_DELETED'
+        ? data.urlNotificationMetadata?.latestRemove?.notifyTime
+        : data.urlNotificationMetadata?.latestUpdate?.notifyTime;
+
+    return { ok: true, notifyTime };
   } catch (err: unknown) {
     return {
       ok: false,
       error: err instanceof Error ? err.message : 'Google Indexing request failed.',
+    };
+  }
+}
+
+/**
+ * Queries Google's recorded Indexing API notification history for a job URL
+ * (GET https://indexing.googleapis.com/v3/urlNotifications/metadata?url=...).
+ */
+export async function getGoogleIndexingMetadata(
+  env: RuntimeEnv,
+  targetUrl: string
+): Promise<GoogleMetadataResult> {
+  const creds = resolveGoogleIndexingCredentials(env);
+  if (!creds) {
+    return { ok: false, error: 'Google Indexing credentials not configured.' };
+  }
+
+  try {
+    const accessToken = await getGoogleIndexingAccessToken(creds);
+    const res = await fetch(
+      `https://indexing.googleapis.com/v3/urlNotifications/metadata?url=${encodeURIComponent(
+        targetUrl
+      )}`,
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json',
+        },
+      }
+    );
+
+    const data = (await res.json().catch(() => ({}))) as {
+      url?: string;
+      latestUpdate?: { type?: string; notifyTime?: string };
+      latestRemove?: { type?: string; notifyTime?: string };
+      error?: { message?: string };
+    };
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data.error?.message || `Google Metadata HTTP ${res.status}`,
+      };
+    }
+
+    return {
+      ok: true,
+      url: data.url || targetUrl,
+      latestUpdate: data.latestUpdate,
+      latestRemove: data.latestRemove,
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Google metadata lookup failed.',
     };
   }
 }
@@ -220,7 +315,7 @@ export async function notifySearchEnginesForJob(
   action: IndexingNotificationType = 'URL_UPDATED'
 ): Promise<{
   jobUrl: string;
-  google: { ok: boolean; skipped?: boolean; error?: string };
+  google: GooglePublishResult;
   indexNow: { ok: boolean; skipped?: boolean; error?: string };
 }> {
   const jobUrl = `${env.siteUrl}/jobs/${jobId}`;
@@ -230,4 +325,47 @@ export async function notifySearchEnginesForJob(
   ]);
 
   return { jobUrl, google, indexNow };
+}
+
+/**
+ * Cloudflare Worker-safe lifecycle hook: registers Google Indexing + IndexNow execution
+ * with ctx.waitUntil(...) so the Worker isolate completes the outbound OAuth2 & publish POST
+ * without getting terminated when the API route returns its HTTP response.
+ */
+export async function scheduleJobIndexingHook(
+  env: RuntimeEnv,
+  jobId: string,
+  action: IndexingNotificationType = 'URL_UPDATED'
+): Promise<void> {
+  if (!jobId || (!hasGoogleIndexingCredentials(env) && !env.indexNowApiKey)) {
+    return;
+  }
+
+  const work = (async () => {
+    try {
+      const cfg = await loadSyndicationConfig(env);
+      if (!cfg.autoNotifySearchEngines) return;
+      await notifySearchEnginesForJob(env, jobId, action);
+    } catch {
+      // Never block primary employer/admin mutation on indexing telemetry
+    }
+  })();
+
+  try {
+    const cf = await getCloudflareContext({ async: true });
+    const execCtx = (cf as unknown as { ctx?: { waitUntil?: (p: Promise<unknown>) => void } })
+      ?.ctx;
+    if (execCtx && typeof execCtx.waitUntil === 'function') {
+      execCtx.waitUntil(work);
+      return;
+    }
+  } catch {
+    // Local dev fallback below
+  }
+
+  // Fallback outside Cloudflare Workers runtime: bounded 2.5s wait so promise isn't dropped
+  await Promise.race([
+    work,
+    new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+  ]);
 }

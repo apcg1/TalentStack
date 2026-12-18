@@ -13,6 +13,11 @@ import {
   resolveUsLocationCoordinates,
 } from '@/lib/jobs/us-geo';
 import { sanitizeExternalHttpUrl, timingSafeEqualStrings } from '@/lib/security/tokens';
+import {
+  harvestAshbyUsBoards,
+  harvestGreenhouseUsBoards,
+  harvestLeverUsSites,
+} from '@/lib/jobs/ats';
 
 export const dynamic = 'force-dynamic';
 
@@ -718,327 +723,56 @@ async function fetchPartnerBackfillFeeds(
   return { source: 'Partner Feeds US', jobs, rejectedNonUs };
 }
 
-// 7. DIRECT US EMPLOYER ATS: GREENHOUSE PUBLIC BOARDS (No API Key Required)
-async function fetchGreenhouseUsBoards(
+// 7–9. DIRECT US EMPLOYER ATS HARVESTERS (Greenhouse, Lever & Ashby via @/lib/jobs/ats)
+async function fetchGreenhouseUs(
   cfg: SyndicationConfig,
   keywords: string[]
 ): Promise<ConnectorResult> {
-  const jobs: CandidateFeedJob[] = [];
-  let rejectedNonUs = 0;
-  if (!cfg.enableGreenhouseUs) {
-    return { source: 'Greenhouse ATS', jobs, rejectedNonUs };
+  if (!cfg.enableGreenhouseUs || !cfg.greenhouseBoardsCsv.trim()) {
+    return { source: 'Greenhouse ATS', jobs: [], rejectedNonUs: 0 };
   }
-
-  const slugs = parseList(cfg.greenhouseBoardsCsv, /[,;\s]+/).slice(0, 8);
-  for (const slug of slugs) {
-    const cleanSlug = slug.replace(/[^a-zA-Z0-9_-]/g, '');
-    if (!cleanSlug) continue;
-
-    try {
-      const res = await fetch(
-        `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(cleanSlug)}/jobs?content=true`,
-        { headers: { Accept: 'application/json' } }
-      );
-      if (!res.ok) continue;
-
-      const data = (await res.json()) as {
-        jobs?: Array<{
-          title?: string;
-          absolute_url?: string;
-          location?: { name?: string };
-          content?: string;
-          departments?: Array<{ name?: string }>;
-        }>;
-      };
-
-      const companyDisplay = titleCaseSlug(cleanSlug);
-      let perCompanyAdded = 0;
-
-      for (const item of data.jobs || []) {
-        if (perCompanyAdded >= 5) break;
-        const applyUrl = sanitizeExternalHttpUrl(item.absolute_url);
-        if (!applyUrl) continue;
-
-        const cleanLoc = normalizeUsJobLocation(item.location?.name || '', false);
-        if (!cleanLoc) {
-          rejectedNonUs++;
-          continue;
-        }
-
-        const isRemote = /remote/i.test(`${item.title || ''} ${cleanLoc}`);
-        if (isRemote && !cfg.allowUsRemote) continue;
-
-        const depts = (item.departments || [])
-          .map((d) => (d.name || '').trim())
-          .filter(Boolean)
-          .slice(0, 3);
-
-        if (
-          perCompanyAdded >= 2 &&
-          !matchesKeywords(`${item.title || ''} ${depts.join(' ')}`, keywords)
-        ) {
-          continue;
-        }
-
-        const plainDesc = stripHtmlToText(decodeHtmlEntities(item.content || '')).slice(0, 4500);
-        if (plainDesc.length < 40) continue;
-
-        jobs.push({
-          sourceName: 'Greenhouse ATS',
-          title: (item.title || 'Open Position').trim().slice(0, 140),
-          companyName: companyDisplay,
-          companyLogoUrl: null,
-          location: cleanLoc,
-          workMode: isRemote ? 'remote' : 'onsite',
-          employmentType: 'FULL_TIME',
-          salaryRange: null,
-          description: plainDesc,
-          requiredSkills: depts,
-          externalApplyUrl: applyUrl,
-        });
-        perCompanyAdded++;
-      }
-    } catch {
-      // continue next Greenhouse board
-    }
-  }
-
-  return { source: 'Greenhouse ATS', jobs, rejectedNonUs };
+  const res = await harvestGreenhouseUsBoards({
+    boardsCsv: cfg.greenhouseBoardsCsv,
+    allowUsRemote: cfg.allowUsRemote,
+    keywords,
+    maxPerCompany: 6,
+    maxBoards: 12,
+  });
+  return { source: res.source, jobs: res.jobs, rejectedNonUs: res.rejectedNonUs };
 }
 
-// 8. DIRECT US EMPLOYER ATS: LEVER PUBLIC POSTINGS (No API Key Required)
-async function fetchLeverUsSites(
+async function fetchLeverUs(
   cfg: SyndicationConfig,
   keywords: string[]
 ): Promise<ConnectorResult> {
-  const jobs: CandidateFeedJob[] = [];
-  let rejectedNonUs = 0;
-  if (!cfg.enableLeverUs) {
-    return { source: 'Lever ATS', jobs, rejectedNonUs };
+  if (!cfg.enableLeverUs || !cfg.leverSitesCsv.trim()) {
+    return { source: 'Lever ATS', jobs: [], rejectedNonUs: 0 };
   }
-
-  const sites = parseList(cfg.leverSitesCsv, /[,;\s]+/).slice(0, 8);
-  for (const site of sites) {
-    const cleanSite = site.replace(/[^a-zA-Z0-9_-]/g, '');
-    if (!cleanSite) continue;
-
-    try {
-      const res = await fetch(
-        `https://api.lever.co/v0/postings/${encodeURIComponent(cleanSite)}?mode=json`,
-        { headers: { Accept: 'application/json' } }
-      );
-      if (!res.ok) continue;
-
-      const list = (await res.json()) as Array<{
-        text?: string;
-        hostedUrl?: string;
-        applyUrl?: string;
-        descriptionPlain?: string;
-        description?: string;
-        workplaceType?: string;
-        categories?: {
-          location?: string;
-          team?: string;
-          commitment?: string;
-        };
-        salaryRange?: {
-          min?: number;
-          max?: number;
-          currency?: string;
-          interval?: string;
-        };
-      }>;
-
-      if (!Array.isArray(list)) continue;
-      const companyDisplay = titleCaseSlug(cleanSite);
-      let perCompanyAdded = 0;
-
-      for (const item of list) {
-        if (perCompanyAdded >= 5) break;
-        const applyUrl = sanitizeExternalHttpUrl(item.hostedUrl || item.applyUrl);
-        if (!applyUrl) continue;
-
-        if (item.salaryRange?.currency && item.salaryRange.currency.toUpperCase() !== 'USD') {
-          rejectedNonUs++;
-          continue;
-        }
-
-        const salary =
-          item.salaryRange?.min && item.salaryRange?.max
-            ? `$${Math.round(item.salaryRange.min).toLocaleString()}–$${Math.round(item.salaryRange.max).toLocaleString()}${
-                /hour/i.test(item.salaryRange.interval || '') ? '/hr' : '/yr'
-              }`
-            : null;
-
-        const cleanLoc = normalizeUsJobLocation(item.categories?.location || '', false, salary);
-        if (!cleanLoc) {
-          rejectedNonUs++;
-          continue;
-        }
-
-        const wp = (item.workplaceType || '').toLowerCase();
-        const isRemote = wp === 'remote' || /remote/i.test(cleanLoc);
-        if (isRemote && !cfg.allowUsRemote) continue;
-
-        const team = item.categories?.team ? [item.categories.team] : [];
-        if (
-          perCompanyAdded >= 2 &&
-          !matchesKeywords(`${item.text || ''} ${team.join(' ')}`, keywords)
-        ) {
-          continue;
-        }
-
-        const plainDesc = (
-          item.descriptionPlain || stripHtmlToText(item.description || '')
-        ).slice(0, 4500);
-        if (plainDesc.length < 40) continue;
-
-        jobs.push({
-          sourceName: 'Lever ATS',
-          title: (item.text || 'Open Position').trim().slice(0, 140),
-          companyName: companyDisplay,
-          companyLogoUrl: null,
-          location: cleanLoc,
-          workMode: isRemote ? 'remote' : wp === 'hybrid' ? 'hybrid' : 'onsite',
-          employmentType: /part/i.test(item.categories?.commitment || '')
-            ? 'PART_TIME'
-            : 'FULL_TIME',
-          salaryRange: salary,
-          description: plainDesc,
-          requiredSkills: team,
-          externalApplyUrl: applyUrl,
-        });
-        perCompanyAdded++;
-      }
-    } catch {
-      // continue next Lever site
-    }
-  }
-
-  return { source: 'Lever ATS', jobs, rejectedNonUs };
+  const res = await harvestLeverUsSites({
+    sitesCsv: cfg.leverSitesCsv,
+    allowUsRemote: cfg.allowUsRemote,
+    keywords,
+    maxPerCompany: 6,
+    maxSites: 12,
+  });
+  return { source: res.source, jobs: res.jobs, rejectedNonUs: res.rejectedNonUs };
 }
 
-// 9. DIRECT US EMPLOYER ATS: ASHBY PUBLIC JOB BOARDS (No API Key Required)
-async function fetchAshbyUsBoards(
+async function fetchAshbyUs(
   cfg: SyndicationConfig,
   keywords: string[]
 ): Promise<ConnectorResult> {
-  const jobs: CandidateFeedJob[] = [];
-  let rejectedNonUs = 0;
-  if (!cfg.enableAshbyUs) {
-    return { source: 'Ashby ATS', jobs, rejectedNonUs };
+  if (!cfg.enableAshbyUs || !cfg.ashbyBoardsCsv.trim()) {
+    return { source: 'Ashby ATS', jobs: [], rejectedNonUs: 0 };
   }
-
-  const boards = parseList(cfg.ashbyBoardsCsv, /[,;\s]+/).slice(0, 8);
-  for (const board of boards) {
-    const cleanBoard = board.replace(/[^a-zA-Z0-9._-]/g, '');
-    if (!cleanBoard) continue;
-
-    try {
-      const res = await fetch(
-        `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(cleanBoard)}?includeCompensation=true`,
-        { headers: { Accept: 'application/json' } }
-      );
-      if (!res.ok) continue;
-
-      const data = (await res.json()) as {
-        jobs?: Array<{
-          title?: string;
-          location?: string;
-          workplaceType?: string;
-          employmentType?: string;
-          descriptionPlain?: string;
-          descriptionHtml?: string;
-          applyUrl?: string;
-          jobUrl?: string;
-          isListed?: boolean;
-          department?: string;
-          address?: {
-            postalAddress?: {
-              addressLocality?: string;
-              addressRegion?: string;
-              addressCountry?: string;
-            };
-          };
-          compensation?: {
-            compensationTierSummary?: string;
-          };
-        }>;
-      };
-
-      const companyDisplay = titleCaseSlug(cleanBoard);
-      let perCompanyAdded = 0;
-
-      for (const item of data.jobs || []) {
-        if (perCompanyAdded >= 5) break;
-        if (item.isListed === false) continue;
-
-        const applyUrl = sanitizeExternalHttpUrl(item.applyUrl || item.jobUrl);
-        if (!applyUrl) continue;
-
-        const postal = item.address?.postalAddress;
-        if (
-          postal?.addressCountry &&
-          !/^(us|usa|united states)$/i.test(postal.addressCountry.trim())
-        ) {
-          rejectedNonUs++;
-          continue;
-        }
-
-        const rawLoc =
-          postal?.addressLocality && postal?.addressRegion
-            ? `${postal.addressLocality}, ${postal.addressRegion}`
-            : item.location || '';
-
-        const salary = item.compensation?.compensationTierSummary?.trim() || null;
-        const cleanLoc = normalizeUsJobLocation(rawLoc, false, salary);
-        if (!cleanLoc) {
-          rejectedNonUs++;
-          continue;
-        }
-
-        const wp = (item.workplaceType || '').toLowerCase();
-        const isRemote = wp === 'remote' || /remote/i.test(cleanLoc);
-        if (isRemote && !cfg.allowUsRemote) continue;
-
-        const dept = item.department ? [item.department] : [];
-        if (
-          perCompanyAdded >= 2 &&
-          !matchesKeywords(`${item.title || ''} ${dept.join(' ')}`, keywords)
-        ) {
-          continue;
-        }
-
-        const plainDesc = (
-          item.descriptionPlain || stripHtmlToText(item.descriptionHtml || '')
-        ).slice(0, 4500);
-        if (plainDesc.length < 40) continue;
-
-        jobs.push({
-          sourceName: 'Ashby ATS',
-          title: (item.title || 'Open Position').trim().slice(0, 140),
-          companyName: companyDisplay,
-          companyLogoUrl: null,
-          location: cleanLoc,
-          workMode: isRemote ? 'remote' : wp === 'hybrid' ? 'hybrid' : 'onsite',
-          employmentType: /part/i.test(item.employmentType || '')
-            ? 'PART_TIME'
-            : /contract/i.test(item.employmentType || '')
-              ? 'CONTRACTOR'
-              : 'FULL_TIME',
-          salaryRange: salary,
-          description: plainDesc,
-          requiredSkills: dept,
-          externalApplyUrl: applyUrl,
-        });
-        perCompanyAdded++;
-      }
-    } catch {
-      // continue next Ashby board
-    }
-  }
-
-  return { source: 'Ashby ATS', jobs, rejectedNonUs };
+  const res = await harvestAshbyUsBoards({
+    boardsCsv: cfg.ashbyBoardsCsv,
+    allowUsRemote: cfg.allowUsRemote,
+    keywords,
+    maxPerCompany: 5,
+    maxBoards: 10,
+  });
+  return { source: res.source, jobs: res.jobs, rejectedNonUs: res.rejectedNonUs };
 }
 
 // 10. THE MUSE US CORPORATE FEED
@@ -1367,9 +1101,9 @@ async function runSync(req: Request) {
       fetchCareerjetUs(env, cfg, locations, keywords, clientIp),
       fetchJsearchUs(env, cfg, locations, keywords),
       fetchPartnerBackfillFeeds(env, cfg),
-      fetchGreenhouseUsBoards(cfg, keywords),
-      fetchLeverUsSites(cfg, keywords),
-      fetchAshbyUsBoards(cfg, keywords),
+      fetchGreenhouseUs(cfg, keywords),
+      fetchLeverUs(cfg, keywords),
+      fetchAshbyUs(cfg, keywords),
       fetchTheMuseUs(env, cfg, locations, keywords),
       fetchRemotiveUsOnly(cfg, keywords),
     ]);

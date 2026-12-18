@@ -13,7 +13,7 @@ import {
   type PlatformGeneralSettings,
   type SyndicationConfig,
 } from '@/lib/ai/config';
-import { hasGoogleIndexingCredentials } from '@/lib/seo/indexing';
+import { getGoogleIndexingServiceEmail, hasGoogleIndexingCredentials } from '@/lib/seo/indexing';
 
 export const dynamic = 'force-dynamic';
 
@@ -91,6 +91,7 @@ export async function GET(req: Request) {
           ctx.env.talentComFeedUrl || ctx.env.talentComApiKey || ctx.env.partnerFeedUrls
         ),
         hasGoogleIndexing: hasGoogleIndexingCredentials(ctx.env),
+        googleServiceEmail: getGoogleIndexingServiceEmail(ctx.env),
         hasIndexNowKey: Boolean(ctx.env.indexNowApiKey),
         resendFromEmail: ctx.env.resendFromEmail,
         siteUrl: ctx.env.siteUrl,
