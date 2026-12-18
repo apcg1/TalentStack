@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Brain,
   Briefcase,
+  Building2,
   CheckCircle2,
   Copy,
   ExternalLink,
@@ -22,6 +23,7 @@ import {
   Rocket,
   Rss,
   Search,
+  Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -224,6 +226,9 @@ export default function AdminCommandCenterClient({
   const [modReason, setModReason] = useState('');
   const [modActionBusy, setModActionBusy] = useState(false);
 
+  const [pushingIndexing, setPushingIndexing] = useState(false);
+  const [indexingBanner, setIndexingBanner] = useState('');
+
   const [liveEnvFlags, setLiveEnvFlags] = useState<{
     hasSquareApplicationId: boolean;
     hasSquareAccessToken: boolean;
@@ -231,6 +236,12 @@ export default function AdminCommandCenterClient({
     hasAdzunaKeys?: boolean;
     hasJoobleKey?: boolean;
     hasUsajobsKey?: boolean;
+    hasCareerjetKey?: boolean;
+    hasJsearchKey?: boolean;
+    hasMuseKey?: boolean;
+    hasTalentComFeed?: boolean;
+    hasGoogleIndexing?: boolean;
+    hasIndexNowKey?: boolean;
     resendFromEmail: string;
     siteUrl: string;
     isCustomDomain: boolean;
@@ -651,6 +662,36 @@ export default function AdminCommandCenterClient({
       setErrorBanner(err instanceof Error ? err.message : 'Sync failed.');
     } finally {
       setSyncingNow(false);
+    }
+  }
+
+  async function handlePushSearchIndexingNow() {
+    setPushingIndexing(true);
+    setIndexingBanner('');
+    setErrorBanner('');
+    try {
+      const res = await fetch('/api/admin/indexing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'push_open_jobs' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Search indexing push failed.');
+
+      const parts = [
+        `Checked ${data.eligibleDirectJobs ?? 0} open direct job(s)`,
+        data.googleSkipped
+          ? 'Google Indexing: Add key in Cloudflare to enable'
+          : `Google Indexing: ${data.googlePushed ?? 0} notified${data.googleError ? ` (${data.googleError})` : ''}`,
+        data.indexNowSkipped
+          ? 'IndexNow: Add INDEXNOW_API_KEY to enable'
+          : `IndexNow: ${data.indexNowPushed ?? 0} notified`,
+      ];
+      setIndexingBanner(parts.join(' • '));
+    } catch (err: unknown) {
+      setErrorBanner(err instanceof Error ? err.message : 'Indexing push failed.');
+    } finally {
+      setPushingIndexing(false);
     }
   }
 
@@ -1710,7 +1751,7 @@ export default function AdminCommandCenterClient({
         )}
 
         {/* ====================================================================
-            NEW TAB A: INBOUND USA JOB SOURCES & OUTBOUND EMPLOYER SYNDICATION
+            NEW TAB A: UNIFIED ALL-APIS SYNDICATION, DIRECT ATS & SEARCH INDEXING
            ==================================================================== */}
         {activeTab === 'syndication' && (
           <div className="space-y-6">
@@ -1718,15 +1759,15 @@ export default function AdminCommandCenterClient({
               <div>
                 <span className="cobalt-pill text-[11px] font-bold px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
                   <Globe className="w-3.5 h-3.5 text-sky-300" />
-                  50-State + DC/PR Allowlist Enforced • Foreign &amp; Non-USD Jobs Blocked
+                  11 Inbound US Connectors + Outbound XML + Google Indexing &amp; IndexNow
                 </span>
                 <h2 className="text-xl font-extrabold text-white mt-2">
-                  Inbound US Job Population &amp; Outbound Employer Marketing Feeds
+                  All-in-One Job Board APIs, Direct Employer ATS &amp; Search Indexing Hub
                 </h2>
                 <p className="text-xs text-slate-200 mt-1">
-                  Choose which United States job feeds populate TalentStack each morning, pick your
-                  target US cities/states and specialties, and control the XML feeds that market your
-                  paying employers&apos; direct roles to outside job boards.
+                  Drop any combination of API keys into Cloudflare Variables &amp; Secrets in one
+                  sweep—connectors light up automatically below and enforce the 50-state + DC/PR USA
+                  allowlist.
                 </p>
               </div>
 
@@ -1742,7 +1783,7 @@ export default function AdminCommandCenterClient({
                   ) : (
                     <RefreshCw className="w-4 h-4" />
                   )}
-                  Sync US Jobs &amp; Purge Non-US Now
+                  Sync All Enabled US Feeds Now
                 </button>
               </div>
             </div>
@@ -1753,379 +1794,550 @@ export default function AdminCommandCenterClient({
               </div>
             )}
 
+            {indexingBanner && (
+              <div className="p-4 rounded-2xl bg-blue-600/25 border border-sky-300/50 text-xs text-sky-100 font-semibold">
+                {indexingBanner}
+              </div>
+            )}
+
             <div className="grid lg:grid-cols-12 gap-6 items-start">
-              {/* Left: Inbound US Feed Sources & Geographic / Role Filters */}
-              <div className="lg:col-span-7 cobalt-card p-6 rounded-2xl space-y-5">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
-                    <Briefcase className="w-5 h-5 text-sky-300" />
-                    1. Inbound USA Job Sources (Pull Onto Site)
-                  </h3>
-                  <label className="inline-flex items-center gap-2 text-xs font-bold text-sky-200 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={syndicationConfig.inboundEnabled}
-                      onChange={(e) =>
-                        setSyndicationConfig({
-                          ...syndicationConfig,
-                          inboundEnabled: e.target.checked,
-                        })
-                      }
-                    />
-                    Master Inbound Sync ON
-                  </label>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
-                    <div className="flex items-start gap-2.5">
+              {/* LEFT COLUMN: INBOUND JOB BOARD APIS + DIRECT US EMPLOYER ATS HARVESTERS */}
+              <div className="lg:col-span-7 space-y-6">
+                <div className="cobalt-card p-6 rounded-2xl space-y-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                      <Briefcase className="w-5 h-5 text-sky-300" />
+                      1. Inbound US Job Board &amp; CPC Backfill APIs
+                    </h3>
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-sky-200 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={syndicationConfig.enableTheMuseUs}
+                        checked={syndicationConfig.inboundEnabled}
                         onChange={(e) =>
                           setSyndicationConfig({
                             ...syndicationConfig,
-                            enableTheMuseUs: e.target.checked,
+                            inboundEnabled: e.target.checked,
                           })
                         }
-                        className="mt-0.5"
                       />
-                      <div>
-                        <div className="font-bold text-white">The Muse — Verified US Employers</div>
-                        <div className="text-[11px] text-slate-300">
-                          Direct US corporate openings filtered strictly to your US city/state
-                          allowlist. No API key required.
+                      Master Inbound Sync ON
+                    </label>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs">
+                    {[
+                      {
+                        key: 'enableJoobleUs' as const,
+                        title: 'Jooble US REST API',
+                        desc: 'Local US city/state operations, trades & corporate roles (Cloudflare: JOOBLE_API_KEY).',
+                        ready: Boolean(liveEnvFlags?.hasJoobleKey),
+                        builtIn: false,
+                      },
+                      {
+                        key: 'enableAdzunaUs' as const,
+                        title: 'Adzuna US (/v1/api/jobs/us)',
+                        desc: 'US city & salary-tagged listings (Cloudflare: ADZUNA_APP_ID + ADZUNA_APP_KEY).',
+                        ready: Boolean(liveEnvFlags?.hasAdzunaKeys),
+                        builtIn: false,
+                      },
+                      {
+                        key: 'enableUsajobs' as const,
+                        title: 'USAJOBS Official Federal API',
+                        desc: 'Verified U.S. federal, engineering & healthcare roles (Cloudflare: USAJOBS_API_KEY + USAJOBS_USER_AGENT).',
+                        ready: Boolean(liveEnvFlags?.hasUsajobsKey),
+                        builtIn: false,
+                      },
+                      {
+                        key: 'enableCareerjetUs' as const,
+                        title: 'Careerjet Search API v4 (en_US)',
+                        desc: 'US partner search & CPC revenue-share feed via Basic Auth (Cloudflare: CAREERJET_API_KEY).',
+                        ready: Boolean(liveEnvFlags?.hasCareerjetKey),
+                        builtIn: false,
+                      },
+                      {
+                        key: 'enableJsearchUs' as const,
+                        title: 'JSearch US Aggregator API (RapidAPI)',
+                        desc: 'Aggregated US direct-apply openings across major boards (Cloudflare: JSEARCH_API_KEY).',
+                        ready: Boolean(liveEnvFlags?.hasJsearchKey),
+                        builtIn: false,
+                      },
+                      {
+                        key: 'enableTheMuseUs' as const,
+                        title: 'The Muse — Verified US Corporate Feed',
+                        desc: 'Works immediately without a key; optional THE_MUSE_API_KEY raises hourly quota.',
+                        ready: true,
+                        builtIn: true,
+                      },
+                      {
+                        key: 'enableRemotiveUs' as const,
+                        title: 'Remotive — Strict USA-Only Remote Feed',
+                        desc: 'Works immediately; imports only remote roles explicitly restricted to USA / US states in USD.',
+                        ready: true,
+                        builtIn: true,
+                      },
+                      {
+                        key: 'enablePartnerFeedsUs' as const,
+                        title: 'Talent.com / Talroo / Appcast / Partner XML & JSON Feeds',
+                        desc: 'Pulls any approved US partner XML or JSON backfill feed URLs configured below or via PARTNER_FEED_URLS.',
+                        ready:
+                          Boolean(liveEnvFlags?.hasTalentComFeed) ||
+                          Boolean(syndicationConfig.partnerFeedUrlsCsv?.trim()),
+                        builtIn: false,
+                      },
+                    ].map((item) => (
+                      <label
+                        key={item.key}
+                        className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(syndicationConfig[item.key])}
+                            onChange={(e) =>
+                              setSyndicationConfig({
+                                ...syndicationConfig,
+                                [item.key]: e.target.checked,
+                              })
+                            }
+                            className="mt-0.5"
+                          />
+                          <div>
+                            <div className="font-bold text-white">{item.title}</div>
+                            <div className="text-[11px] text-slate-300">{item.desc}</div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                    <span className="cobalt-pill px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0">
-                      Built-In Ready
-                    </span>
-                  </label>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            item.ready
+                              ? 'cobalt-pill'
+                              : 'bg-[#0c142c] border border-blue-400/30 text-slate-300'
+                          }`}
+                        >
+                          {item.builtIn
+                            ? 'Built-In Ready'
+                            : item.ready
+                              ? 'Key Active'
+                              : 'Add Key'}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
 
-                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
-                    <div className="flex items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        checked={syndicationConfig.enableRemotiveUs}
-                        onChange={(e) =>
-                          setSyndicationConfig({
-                            ...syndicationConfig,
-                            enableRemotiveUs: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5"
-                      />
-                      <div>
-                        <div className="font-bold text-white">
-                          Remotive — Strict USA-Only Remote Roles
-                        </div>
-                        <div className="text-[11px] text-slate-300">
-                          Imports ONLY remote jobs explicitly restricted to USA / US states in USD
-                          (automatically blocks Worldwide, Europe, UK, and Canada listings).
-                        </div>
-                      </div>
-                    </div>
-                    <span className="cobalt-pill px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0">
-                      Built-In Ready
-                    </span>
-                  </label>
-
-                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
-                    <div className="flex items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        checked={syndicationConfig.enableAdzunaUs}
-                        onChange={(e) =>
-                          setSyndicationConfig({
-                            ...syndicationConfig,
-                            enableAdzunaUs: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5"
-                      />
-                      <div>
-                        <div className="font-bold text-white">Adzuna US (/jobs/us Endpoint)</div>
-                        <div className="text-[11px] text-slate-300">
-                          Local US city &amp; state job feed (activates automatically when
-                          ADZUNA_APP_ID &amp; ADZUNA_APP_KEY are saved in Cloudflare).
-                        </div>
-                      </div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0c142c] border border-blue-400/30 text-sky-200 shrink-0">
-                      {liveEnvFlags?.hasAdzunaKeys ? 'Keys Active' : 'Optional Key'}
-                    </span>
-                  </label>
-
-                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
-                    <div className="flex items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        checked={syndicationConfig.enableJoobleUs}
-                        onChange={(e) =>
-                          setSyndicationConfig({
-                            ...syndicationConfig,
-                            enableJoobleUs: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5"
-                      />
-                      <div>
-                        <div className="font-bold text-white">Jooble US Partner Feed</div>
-                        <div className="text-[11px] text-slate-300">
-                          High-volume local US operations, trades &amp; corporate roles (activates
-                          when JOOBLE_API_KEY is saved in Cloudflare).
-                        </div>
-                      </div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0c142c] border border-blue-400/30 text-sky-200 shrink-0">
-                      {liveEnvFlags?.hasJoobleKey ? 'Key Active' : 'Optional Key'}
-                    </span>
-                  </label>
-
-                  <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 cursor-pointer">
-                    <div className="flex items-start gap-2.5">
-                      <input
-                        type="checkbox"
-                        checked={syndicationConfig.enableUsajobs}
-                        onChange={(e) =>
-                          setSyndicationConfig({
-                            ...syndicationConfig,
-                            enableUsajobs: e.target.checked,
-                          })
-                        }
-                        className="mt-0.5"
-                      />
-                      <div>
-                        <div className="font-bold text-white">USAJOBS Official Federal Feed</div>
-                        <div className="text-[11px] text-slate-300">
-                          Verified U.S. government &amp; infrastructure roles (activates when
-                          USAJOBS_API_KEY is saved in Cloudflare).
-                        </div>
-                      </div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0c142c] border border-blue-400/30 text-sky-200 shrink-0">
-                      {liveEnvFlags?.hasUsajobsKey ? 'Key Active' : 'Optional Key'}
-                    </span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-200 mb-1">
-                    Target U.S. Cities &amp; States (separate with semicolons ;)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={syndicationConfig.targetStatesAndCitiesCsv}
-                    onChange={(e) =>
-                      setSyndicationConfig({
-                        ...syndicationConfig,
-                        targetStatesAndCitiesCsv: e.target.value,
-                      })
-                    }
-                    placeholder="Newark, NJ; Clark, NJ; New York, NY; Philadelphia, PA"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-200 mb-1">
-                    Target Role Categories &amp; Keywords (comma-separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={syndicationConfig.targetKeywordsCsv}
-                    onChange={(e) =>
-                      setSyndicationConfig({
-                        ...syndicationConfig,
-                        targetKeywordsCsv: e.target.value,
-                      })
-                    }
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
-                  />
-                </div>
-
-                <div className="grid sm:grid-cols-2 gap-3 items-center text-xs">
                   <div>
-                    <label className="block font-semibold text-slate-200 mb-1">
-                      Max US Jobs Added Per Sync Run
+                    <label className="block text-xs font-semibold text-slate-200 mb-1">
+                      Partner Backfill XML / JSON Feed URLs (Talent.com, Talroo, Appcast, WhatJobs — comma or line separated)
                     </label>
-                    <input
-                      type="number"
-                      min={5}
-                      max={60}
-                      value={syndicationConfig.maxJobsPerSync}
+                    <textarea
+                      rows={2}
+                      value={syndicationConfig.partnerFeedUrlsCsv}
                       onChange={(e) =>
                         setSyndicationConfig({
                           ...syndicationConfig,
-                          maxJobsPerSync: Number(e.target.value) || 25,
+                          partnerFeedUrlsCsv: e.target.value,
                         })
                       }
-                      className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                      placeholder="https://partner.talent.com/feed/us-xml?... (optional)"
+                      className="w-full px-3.5 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
                     />
-                  </div>
-                  <div className="space-y-2 pt-2">
-                    <label className="flex items-center gap-2 text-sky-200 cursor-pointer font-semibold">
-                      <input
-                        type="checkbox"
-                        checked={syndicationConfig.autoTargetUserLocations !== false}
-                        onChange={(e) =>
-                          setSyndicationConfig({
-                            ...syndicationConfig,
-                            autoTargetUserLocations: e.target.checked,
-                          })
-                        }
-                      />
-                      <span>Auto-Target Closest Cities to Candidates &amp; Employers (US+)</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-slate-100 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={syndicationConfig.allowUsRemote}
-                        onChange={(e) =>
-                          setSyndicationConfig({
-                            ...syndicationConfig,
-                            allowUsRemote: e.target.checked,
-                          })
-                        }
-                      />
-                      <span>Include US-Only Remote Roles</span>
-                    </label>
-                    <label className="flex items-center gap-2 text-sky-200 cursor-pointer font-semibold">
-                      <input
-                        type="checkbox"
-                        checked={syndicationConfig.autoPurgeNonUsOnSync}
-                        onChange={(e) =>
-                          setSyndicationConfig({
-                            ...syndicationConfig,
-                            autoPurgeNonUsOnSync: e.target.checked,
-                          })
-                        }
-                      />
-                      <span>Auto-Purge Any Non-US External Listings</span>
-                    </label>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={savingSyndication}
-                  onClick={() => void handleSaveSyndicationConfig()}
-                  className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {savingSyndication && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Save Inbound &amp; Outbound Syndication Settings
-                </button>
+                {/* PANEL 2: DIRECT US EMPLOYER ATS HARVESTER (NO API KEYS NEEDED) */}
+                <div className="cobalt-card p-6 rounded-2xl space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                        <Building2 className="w-5 h-5 text-sky-300" />
+                        2. Direct US Employer ATS Harvester (No API Keys Needed)
+                      </h3>
+                      <span className="cobalt-pill px-2.5 py-0.5 rounded-full text-[10px] font-bold">
+                        Direct Apply Links
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-200 mt-1">
+                      Enter any US company&apos;s public Greenhouse, Lever, or Ashby career board
+                      slugs (comma-separated) to pull their live US jobs straight from the source.
+                    </p>
+                  </div>
+
+                  <div className="space-y-3 text-xs">
+                    <div className="p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-2">
+                      <label className="flex items-center gap-2 font-bold text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={syndicationConfig.enableGreenhouseUs}
+                          onChange={(e) =>
+                            setSyndicationConfig({
+                              ...syndicationConfig,
+                              enableGreenhouseUs: e.target.checked,
+                            })
+                          }
+                        />
+                        <span>Greenhouse Public Boards (boards-api.greenhouse.io)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={syndicationConfig.greenhouseBoardsCsv}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            greenhouseBoardsCsv: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. cloudflare, datadog, toast, gusto"
+                        className="w-full px-3 py-2 rounded-lg bg-[#0c142c] border border-blue-400/30 text-xs text-white"
+                      />
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-2">
+                      <label className="flex items-center gap-2 font-bold text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={syndicationConfig.enableAshbyUs}
+                          onChange={(e) =>
+                            setSyndicationConfig({
+                              ...syndicationConfig,
+                              enableAshbyUs: e.target.checked,
+                            })
+                          }
+                        />
+                        <span>Ashby Public Job Boards (api.ashbyhq.com — includes pay tiers)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={syndicationConfig.ashbyBoardsCsv}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            ashbyBoardsCsv: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. ramp, linear"
+                        className="w-full px-3 py-2 rounded-lg bg-[#0c142c] border border-blue-400/30 text-xs text-white"
+                      />
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-2">
+                      <label className="flex items-center gap-2 font-bold text-white cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={syndicationConfig.enableLeverUs}
+                          onChange={(e) =>
+                            setSyndicationConfig({
+                              ...syndicationConfig,
+                              enableLeverUs: e.target.checked,
+                            })
+                          }
+                        />
+                        <span>Lever Public Postings API (api.lever.co/v0/postings)</span>
+                      </label>
+                      <input
+                        type="text"
+                        value={syndicationConfig.leverSitesCsv}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            leverSitesCsv: e.target.value,
+                          })
+                        }
+                        placeholder="Enter US company Lever slugs (comma-separated)..."
+                        className="w-full px-3 py-2 rounded-lg bg-[#0c142c] border border-blue-400/30 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Shared US+ Cities, Keywords & Caps */}
+                  <div className="space-y-3 pt-2 border-t border-blue-400/20">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-200 mb-1">
+                        Target U.S. Cities &amp; States (separate with semicolons ;)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={syndicationConfig.targetStatesAndCitiesCsv}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            targetStatesAndCitiesCsv: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-200 mb-1">
+                        Target Role Categories &amp; Keywords (comma-separated)
+                      </label>
+                      <input
+                        type="text"
+                        value={syndicationConfig.targetKeywordsCsv}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            targetKeywordsCsv: e.target.value,
+                          })
+                        }
+                        className="w-full px-3.5 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                      />
+                    </div>
+
+                    <div className="grid sm:grid-cols-2 gap-3 items-center text-xs">
+                      <div>
+                        <label className="block font-semibold text-slate-200 mb-1">
+                          Max US Jobs Added Per Sync Run
+                        </label>
+                        <input
+                          type="number"
+                          min={5}
+                          max={80}
+                          value={syndicationConfig.maxJobsPerSync}
+                          onChange={(e) =>
+                            setSyndicationConfig({
+                              ...syndicationConfig,
+                              maxJobsPerSync: Number(e.target.value) || 30,
+                            })
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-[#060b19] border border-blue-400/35 text-xs text-white"
+                        />
+                      </div>
+                      <div className="space-y-2 pt-2">
+                        <label className="flex items-center gap-2 text-sky-200 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={syndicationConfig.autoTargetUserLocations !== false}
+                            onChange={(e) =>
+                              setSyndicationConfig({
+                                ...syndicationConfig,
+                                autoTargetUserLocations: e.target.checked,
+                              })
+                            }
+                          />
+                          <span>Auto-Target Closest User Cities (US+)</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-slate-100 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={syndicationConfig.allowUsRemote}
+                            onChange={(e) =>
+                              setSyndicationConfig({
+                                ...syndicationConfig,
+                                allowUsRemote: e.target.checked,
+                              })
+                            }
+                          />
+                          <span>Include US-Only Remote Roles</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-sky-200 cursor-pointer font-semibold">
+                          <input
+                            type="checkbox"
+                            checked={syndicationConfig.autoPurgeNonUsOnSync}
+                            onChange={(e) =>
+                              setSyndicationConfig({
+                                ...syndicationConfig,
+                                autoPurgeNonUsOnSync: e.target.checked,
+                              })
+                            }
+                          />
+                          <span>Auto-Purge Non-US External Listings</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={savingSyndication}
+                      onClick={() => void handleSaveSyndicationConfig()}
+                      className="cobalt-btn w-full py-3 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      {savingSyndication && <Loader2 className="w-4 h-4 animate-spin" />}
+                      Save All API, ATS &amp; Syndication Settings
+                    </button>
+                  </div>
+                </div>
               </div>
 
-              {/* Right: Outbound Employer Marketing XML Feeds */}
-              <div className="lg:col-span-5 cobalt-card p-6 rounded-2xl space-y-5">
-                <div>
-                  <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
-                    <Rss className="w-5 h-5 text-sky-300" />
-                    2. Outbound Employer Marketing Feeds (Push Off Site)
-                  </h3>
-                  <p className="text-xs text-slate-200 mt-1">
-                    Automatically markets your paying employers&apos; direct US job postings to major
-                    partner job boards via live XML feeds and Google for Jobs schema.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={syndicationConfig.outboundXmlEnabled}
-                      onChange={(e) =>
-                        setSyndicationConfig({
-                          ...syndicationConfig,
-                          outboundXmlEnabled: e.target.checked,
-                        })
-                      }
-                    />
-                    <span>Enable Outbound Partner XML Feed (/api/feeds/jobs.xml)</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={syndicationConfig.excludeFlaggedFromOutbound}
-                      onChange={(e) =>
-                        setSyndicationConfig({
-                          ...syndicationConfig,
-                          excludeFlaggedFromOutbound: e.target.checked,
-                        })
-                      }
-                    />
-                    <span>Automatically Exclude Flagged / Removed Postings</span>
-                  </label>
-
-                  <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={syndicationConfig.prioritizeFeaturedInOutbound}
-                      onChange={(e) =>
-                        setSyndicationConfig({
-                          ...syndicationConfig,
-                          prioritizeFeaturedInOutbound: e.target.checked,
-                        })
-                      }
-                    />
-                    <span>Prioritize Featured Scale/Enterprise Employers First</span>
-                  </label>
-                </div>
-
-                <div className="space-y-2.5 pt-2 border-t border-blue-400/20">
-                  <div className="text-xs font-extrabold text-sky-300">
-                    Partner Submission Feed URLs (Click to Copy)
+              {/* RIGHT COLUMN: OUTBOUND XML FEEDS + GOOGLE INDEXING API & INDEXNOW */}
+              <div className="lg:col-span-5 space-y-6">
+                {/* Instant Search Engine Push Card */}
+                <div className="cobalt-card p-6 rounded-2xl space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                      <Send className="w-5 h-5 text-sky-300" />
+                      3. Instant Search Indexing Push
+                    </h3>
                   </div>
-                  {[
-                    {
-                      label: 'Standard XML Feed (Talent.com / Careerjet / ZipRecruiter)',
-                      path: '/api/feeds/jobs.xml',
-                    },
-                    {
-                      label: 'Jooble Custom XML Schema Feed',
-                      path: '/api/feeds/jobs.xml?partner=jooble',
-                    },
-                    {
-                      label: 'Indeed XML Aggregation Feed',
-                      path: '/api/feeds/jobs.xml?partner=indeed',
-                    },
-                    {
-                      label: 'Google for Jobs Sitemap',
-                      path: '/sitemap.xml',
-                    },
-                  ].map((feed) => {
-                    const base =
-                      liveEnvFlags?.siteUrl ||
-                      (typeof window !== 'undefined' ? window.location.origin : '');
-                    const fullUrl = `${base}${feed.path}`;
-                    return (
-                      <div
-                        key={feed.path}
-                        className="p-3 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-white">
-                          <span>{feed.label}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(fullUrl);
-                              setToast(`Copied ${feed.label} URL.`);
-                            }}
-                            className="inline-flex items-center gap-1 text-sky-300 hover:text-white cursor-pointer shrink-0"
-                          >
-                            <Copy className="w-3 h-3" />
-                            Copy
-                          </button>
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-300 break-all">
-                          {fullUrl}
-                        </div>
+                  <p className="text-xs text-slate-200">
+                    Automatically notifies Google for Jobs (Web Search Indexing API v3) and
+                    Bing / Yahoo / DuckDuckGo (IndexNow) whenever direct employer jobs open or
+                    close.
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-3 rounded-xl bg-[#060b19] border border-blue-400/25">
+                      <div className="font-bold text-white">Google Indexing API</div>
+                      <div className="text-[11px] text-sky-300 mt-0.5 font-semibold">
+                        {liveEnvFlags?.hasGoogleIndexing ? 'Service Key Active' : 'Add Service JSON'}
                       </div>
-                    );
-                  })}
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#060b19] border border-blue-400/25">
+                      <div className="font-bold text-white">IndexNow (Bing/DDG)</div>
+                      <div className="text-[11px] text-sky-300 mt-0.5 font-semibold">
+                        {liveEnvFlags?.hasIndexNowKey ? 'Key Active' : 'Add INDEXNOW_API_KEY'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2.5 text-xs text-slate-100 cursor-pointer font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={syndicationConfig.autoNotifySearchEngines !== false}
+                      onChange={(e) =>
+                        setSyndicationConfig({
+                          ...syndicationConfig,
+                          autoNotifySearchEngines: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>Auto-Ping Google &amp; IndexNow on Direct Job Publish / Close</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={pushingIndexing}
+                    onClick={() => void handlePushSearchIndexingNow()}
+                    className="cobalt-btn w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {pushingIndexing ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    Push Open Direct Jobs to Google &amp; IndexNow Now
+                  </button>
+                </div>
+
+                {/* Outbound Employer Marketing XML Feeds Card */}
+                <div className="cobalt-card p-6 rounded-2xl space-y-5">
+                  <div>
+                    <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                      <Rss className="w-5 h-5 text-sky-300" />
+                      4. Outbound Partner XML Feeds
+                    </h3>
+                    <p className="text-xs text-slate-200 mt-1">
+                      Submit these live, partner-formatted XML URLs once your custom domain and 5+
+                      direct US roles are live.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2 text-xs">
+                    <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.outboundXmlEnabled}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            outboundXmlEnabled: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Enable Outbound Partner XML Feeds</span>
+                    </label>
+
+                    <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.excludeFlaggedFromOutbound}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            excludeFlaggedFromOutbound: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Exclude Flagged / Removed Postings</span>
+                    </label>
+
+                    <label className="flex items-center gap-2.5 text-slate-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syndicationConfig.prioritizeFeaturedInOutbound}
+                        onChange={(e) =>
+                          setSyndicationConfig({
+                            ...syndicationConfig,
+                            prioritizeFeaturedInOutbound: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Prioritize Featured Scale/Enterprise Roles</span>
+                    </label>
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-blue-400/20">
+                    <div className="text-xs font-extrabold text-sky-300">
+                      Partner Intake URLs (Click to Copy)
+                    </div>
+                    {[
+                      {
+                        label: 'Talent.com Publisher XML Schema',
+                        path: '/api/feeds/jobs.xml?partner=talent',
+                      },
+                      {
+                        label: 'Jooble Custom XML Schema',
+                        path: '/api/feeds/jobs.xml?partner=jooble',
+                      },
+                      {
+                        label: 'Careerjet Partner XML Feed',
+                        path: '/api/feeds/jobs.xml?partner=careerjet',
+                      },
+                      {
+                        label: 'Talroo / Appcast US XML Feed',
+                        path: '/api/feeds/jobs.xml?partner=talroo',
+                      },
+                      {
+                        label: 'Jora / Jobsora / WhatJobs XML Feed',
+                        path: '/api/feeds/jobs.xml?partner=jora',
+                      },
+                      {
+                        label: 'Universal Standard XML Feed',
+                        path: '/api/feeds/jobs.xml',
+                      },
+                      {
+                        label: 'Google Search Console Sitemap',
+                        path: '/sitemap.xml',
+                      },
+                    ].map((feed) => {
+                      const base =
+                        liveEnvFlags?.siteUrl ||
+                        (typeof window !== 'undefined' ? window.location.origin : '');
+                      const fullUrl = `${base}${feed.path}`;
+                      return (
+                        <div
+                          key={feed.path}
+                          className="p-2.5 rounded-xl bg-[#060b19] border border-blue-400/25 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-white">
+                            <span>{feed.label}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(fullUrl);
+                                setToast(`Copied ${feed.label} URL.`);
+                              }}
+                              className="inline-flex items-center gap-1 text-sky-300 hover:text-white cursor-pointer shrink-0"
+                            >
+                              <Copy className="w-3 h-3" />
+                              Copy
+                            </button>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-300 break-all">
+                            {fullUrl}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>

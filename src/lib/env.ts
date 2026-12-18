@@ -22,11 +22,25 @@ export interface RuntimeEnv {
   serperApiKey: string;
   exaApiKey: string;
   apolloApiKey: string;
+  // Inbound US Job Board & Backfill APIs
   adzunaAppId: string;
   adzunaAppKey: string;
   joobleApiKey: string;
   usajobsApiKey: string;
   usajobsUserAgent: string;
+  theMuseApiKey: string;
+  careerjetApiKey: string;
+  jsearchApiKey: string;
+  talentComApiKey: string;
+  talentComPublisherId: string;
+  talentComFeedUrl: string;
+  partnerFeedUrls: string;
+  // Outbound Instant Search Engine Indexing (Google Indexing API v3 + IndexNow)
+  googleServiceAccountJson: string;
+  googleIndexingClientEmail: string;
+  googleIndexingPrivateKey: string;
+  indexNowApiKey: string;
+  // Optional Twilio Opt-In SMS
   twilioAccountSid: string;
   twilioAuthToken: string;
   twilioPhoneNumber: string;
@@ -115,6 +129,17 @@ export async function getRuntimeEnv(reqOrigin?: string): Promise<RuntimeEnv> {
     joobleApiKey: pick(cfEnv, 'JOOBLE_API_KEY'),
     usajobsApiKey: pick(cfEnv, 'USAJOBS_API_KEY'),
     usajobsUserAgent: pick(cfEnv, 'USAJOBS_USER_AGENT', adminAlertEmail),
+    theMuseApiKey: pick(cfEnv, 'THE_MUSE_API_KEY'),
+    careerjetApiKey: pick(cfEnv, 'CAREERJET_API_KEY'),
+    jsearchApiKey: pick(cfEnv, 'JSEARCH_API_KEY'),
+    talentComApiKey: pick(cfEnv, 'TALENT_COM_API_KEY'),
+    talentComPublisherId: pick(cfEnv, 'TALENT_COM_PUBLISHER_ID'),
+    talentComFeedUrl: pick(cfEnv, 'TALENT_COM_FEED_URL'),
+    partnerFeedUrls: pick(cfEnv, 'PARTNER_FEED_URLS'),
+    googleServiceAccountJson: pick(cfEnv, 'GOOGLE_SERVICE_ACCOUNT_JSON'),
+    googleIndexingClientEmail: pick(cfEnv, 'GOOGLE_INDEXING_CLIENT_EMAIL'),
+    googleIndexingPrivateKey: pick(cfEnv, 'GOOGLE_INDEXING_PRIVATE_KEY'),
+    indexNowApiKey: pick(cfEnv, 'INDEXNOW_API_KEY'),
     twilioAccountSid: pick(cfEnv, 'TWILIO_ACCOUNT_SID'),
     twilioAuthToken: pick(cfEnv, 'TWILIO_AUTH_TOKEN'),
     twilioPhoneNumber: pick(cfEnv, 'TWILIO_PHONE_NUMBER'),

@@ -13,6 +13,7 @@ import {
   type PlatformGeneralSettings,
   type SyndicationConfig,
 } from '@/lib/ai/config';
+import { hasGoogleIndexingCredentials } from '@/lib/seo/indexing';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,6 +84,14 @@ export async function GET(req: Request) {
         hasAdzunaKeys: Boolean(ctx.env.adzunaAppId && ctx.env.adzunaAppKey),
         hasJoobleKey: Boolean(ctx.env.joobleApiKey),
         hasUsajobsKey: Boolean(ctx.env.usajobsApiKey),
+        hasCareerjetKey: Boolean(ctx.env.careerjetApiKey),
+        hasJsearchKey: Boolean(ctx.env.jsearchApiKey),
+        hasMuseKey: Boolean(ctx.env.theMuseApiKey),
+        hasTalentComFeed: Boolean(
+          ctx.env.talentComFeedUrl || ctx.env.talentComApiKey || ctx.env.partnerFeedUrls
+        ),
+        hasGoogleIndexing: hasGoogleIndexingCredentials(ctx.env),
+        hasIndexNowKey: Boolean(ctx.env.indexNowApiKey),
         resendFromEmail: ctx.env.resendFromEmail,
         siteUrl: ctx.env.siteUrl,
         isCustomDomain,

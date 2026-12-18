@@ -5,6 +5,8 @@ import { getRuntimeEnv } from '@/lib/env';
 import type { AssessmentQuestion } from '@/lib/ai/engine';
 import { TERMS_VERSION } from '@/lib/legal/constants';
 import { normalizeUsJobLocation } from '@/lib/jobs/usa';
+import { loadSyndicationConfig } from '@/lib/ai/config';
+import { notifySearchEnginesForJob } from '@/lib/seo/indexing';
 
 export const dynamic = 'force-dynamic';
 
@@ -168,6 +170,16 @@ export async function POST(req: Request) {
         { onConflict: 'job_id' }
       );
     }
+
+    // Auto-notify Google Web Search Indexing API & IndexNow non-blocking for instant organic discovery
+    loadSyndicationConfig(env)
+      .then((sCfg) => {
+        if (sCfg.autoNotifySearchEngines) {
+          return notifySearchEnginesForJob(env, createdJob.id, 'URL_UPDATED');
+        }
+        return null;
+      })
+      .catch(() => {});
 
     // Fire initial Autonomous AI Hunt sweep non-blocking if enabled
     if (body.huntMode && body.huntMode !== 'off' && env.syncSecret) {

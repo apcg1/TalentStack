@@ -44,6 +44,16 @@ export interface SyndicationConfig {
   enableAdzunaUs: boolean;
   enableJoobleUs: boolean;
   enableUsajobs: boolean;
+  enableCareerjetUs: boolean;
+  enableJsearchUs: boolean;
+  enablePartnerFeedsUs: boolean;
+  partnerFeedUrlsCsv: string;
+  enableGreenhouseUs: boolean;
+  greenhouseBoardsCsv: string;
+  enableLeverUs: boolean;
+  leverSitesCsv: string;
+  enableAshbyUs: boolean;
+  ashbyBoardsCsv: string;
   allowUsRemote: boolean;
   autoTargetUserLocations: boolean;
   autoPurgeNonUsOnSync: boolean;
@@ -53,6 +63,7 @@ export interface SyndicationConfig {
   outboundXmlEnabled: boolean;
   excludeFlaggedFromOutbound: boolean;
   prioritizeFeaturedInOutbound: boolean;
+  autoNotifySearchEngines: boolean;
 }
 
 export interface LaunchChecklistState {
@@ -123,7 +134,17 @@ export const DEFAULT_SYNDICATION_CONFIG: SyndicationConfig = {
   enableRemotiveUs: true,
   enableAdzunaUs: true,
   enableJoobleUs: true,
-  enableUsajobs: false,
+  enableUsajobs: true,
+  enableCareerjetUs: true,
+  enableJsearchUs: true,
+  enablePartnerFeedsUs: true,
+  partnerFeedUrlsCsv: '',
+  enableGreenhouseUs: true,
+  greenhouseBoardsCsv: 'cloudflare, datadog, toast, gusto',
+  enableLeverUs: false,
+  leverSitesCsv: '',
+  enableAshbyUs: true,
+  ashbyBoardsCsv: 'ramp, linear',
   allowUsRemote: true,
   autoTargetUserLocations: true,
   autoPurgeNonUsOnSync: true,
@@ -131,10 +152,11 @@ export const DEFAULT_SYNDICATION_CONFIG: SyndicationConfig = {
     'United States; Newark, NJ; Jersey City, NJ; New York, NY; Philadelphia, PA; Chicago, IL; Dallas, TX; Atlanta, GA; Miami, FL; Los Angeles, CA',
   targetKeywordsCsv:
     'Operations, Logistics, Project Manager, Technician, Accounting, Sales, Engineering',
-  maxJobsPerSync: 25,
+  maxJobsPerSync: 30,
   outboundXmlEnabled: true,
   excludeFlaggedFromOutbound: true,
   prioritizeFeaturedInOutbound: true,
+  autoNotifySearchEngines: true,
 };
 
 export function sanitizeSyndicationConfig(
@@ -147,7 +169,25 @@ export function sanitizeSyndicationConfig(
     enableRemotiveUs: src.enableRemotiveUs !== false,
     enableAdzunaUs: src.enableAdzunaUs !== false,
     enableJoobleUs: src.enableJoobleUs !== false,
-    enableUsajobs: Boolean(src.enableUsajobs),
+    enableUsajobs: src.enableUsajobs !== false,
+    enableCareerjetUs: src.enableCareerjetUs !== false,
+    enableJsearchUs: src.enableJsearchUs !== false,
+    enablePartnerFeedsUs: src.enablePartnerFeedsUs !== false,
+    partnerFeedUrlsCsv:
+      typeof src.partnerFeedUrlsCsv === 'string' ? src.partnerFeedUrlsCsv.trim() : '',
+    enableGreenhouseUs: src.enableGreenhouseUs !== false,
+    greenhouseBoardsCsv:
+      typeof src.greenhouseBoardsCsv === 'string'
+        ? src.greenhouseBoardsCsv.trim()
+        : DEFAULT_SYNDICATION_CONFIG.greenhouseBoardsCsv,
+    enableLeverUs: Boolean(src.enableLeverUs),
+    leverSitesCsv:
+      typeof src.leverSitesCsv === 'string' ? src.leverSitesCsv.trim() : '',
+    enableAshbyUs: src.enableAshbyUs !== false,
+    ashbyBoardsCsv:
+      typeof src.ashbyBoardsCsv === 'string'
+        ? src.ashbyBoardsCsv.trim()
+        : DEFAULT_SYNDICATION_CONFIG.ashbyBoardsCsv,
     allowUsRemote: src.allowUsRemote !== false,
     autoTargetUserLocations: src.autoTargetUserLocations !== false,
     autoPurgeNonUsOnSync: src.autoPurgeNonUsOnSync !== false,
@@ -161,11 +201,12 @@ export function sanitizeSyndicationConfig(
         : DEFAULT_SYNDICATION_CONFIG.targetKeywordsCsv,
     maxJobsPerSync: Math.max(
       5,
-      Math.min(60, Math.round(Number(src.maxJobsPerSync ?? DEFAULT_SYNDICATION_CONFIG.maxJobsPerSync)))
+      Math.min(80, Math.round(Number(src.maxJobsPerSync ?? DEFAULT_SYNDICATION_CONFIG.maxJobsPerSync)))
     ),
     outboundXmlEnabled: src.outboundXmlEnabled !== false,
     excludeFlaggedFromOutbound: src.excludeFlaggedFromOutbound !== false,
     prioritizeFeaturedInOutbound: src.prioritizeFeaturedInOutbound !== false,
+    autoNotifySearchEngines: src.autoNotifySearchEngines !== false,
   };
 }
 

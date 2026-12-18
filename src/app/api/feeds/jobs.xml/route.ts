@@ -154,6 +154,48 @@ export async function GET(req: Request) {
       });
     }
 
+    if (partner === 'talent') {
+      const talentItems = jobs
+        .map((job) => {
+          const jobUrl = `${origin}/jobs/${job.id}?source=talent`;
+          const isoPosted = new Date(job.created_at).toISOString();
+          const { city, state } = parseCityState(job.location || '');
+          const jobType = JOB_TYPE_STANDARD[job.employment_type || 'FULL_TIME'] || 'Full-time';
+          const htmlDesc = formatHtmlDescription(job.description || '', job.required_skills);
+          const salaryNode = job.salary_range
+            ? `<salary>${cdata(job.salary_range)}</salary>`
+            : '';
+
+          return `  <job>
+    <referencenumber>${cdata(job.id)}</referencenumber>
+    <title>${cdata(job.title)}</title>
+    <company>${cdata(job.company_name)}</company>
+    <city>${cdata(city)}</city>
+    <state>${cdata(state)}</state>
+    <country>${cdata('US')}</country>
+    <dateposted>${cdata(isoPosted)}</dateposted>
+    <url>${cdata(jobUrl)}</url>
+    <jobtype>${cdata(jobType)}</jobtype>
+    ${salaryNode}
+    <description>${cdata(htmlDesc)}</description>
+  </job>`;
+        })
+        .join('\n');
+
+      const talentXml = `<?xml version="1.0" encoding="utf-8"?>
+<source>
+  <publisher>TalentStack</publisher>
+  <publisherurl>${origin}</publisherurl>
+  <lastbuilddate>${new Date().toISOString()}</lastbuilddate>
+${talentItems}
+</source>`;
+
+      return new Response(talentXml, {
+        status: 200,
+        headers: { 'Content-Type': 'application/xml; charset=utf-8' },
+      });
+    }
+
     const sourceAttr = partner ? (partner === 'indeed' ? 'Indeed' : partner) : '';
     const items = jobs
       .map((job) => {

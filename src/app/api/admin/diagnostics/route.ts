@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionAdminContext, recordAdminAudit } from '@/lib/security/admin';
 import { buildEnterpriseOwnerAlertEmail, sendTransactionalEmail } from '@/lib/email/resend';
+import { hasGoogleIndexingCredentials } from '@/lib/seo/indexing';
 
 export const dynamic = 'force-dynamic';
 
@@ -194,6 +195,26 @@ export async function GET(req: Request) {
       detail: env.resendApiKey
         ? `Admin alerts route to ${env.adminAlertEmail}. Use "Send Test Alert Email" to verify live inbox delivery.`
         : 'Add RESEND_API_KEY and RESEND_FROM_EMAIL in Cloudflare Variables & Secrets before launch.',
+    });
+
+    // 5B. JOB BOARD SYNDICATION APIS & SEARCH ENGINE INDEXING
+    const activeFeedKeys = [
+      env.joobleApiKey ? 'Jooble' : '',
+      env.adzunaAppId && env.adzunaAppKey ? 'Adzuna' : '',
+      env.usajobsApiKey ? 'USAJOBS' : '',
+      env.careerjetApiKey ? 'Careerjet' : '',
+      env.jsearchApiKey ? 'JSearch' : '',
+      env.talentComFeedUrl || env.partnerFeedUrls ? 'PartnerFeeds' : '',
+    ].filter(Boolean);
+    const googleIdxReady = hasGoogleIndexingCredentials(env);
+    const indexNowReady = Boolean(env.indexNowApiKey);
+    checks.push({
+      id: 'syndication_apis',
+      name: 'Job Board APIs, Direct ATS & Search Indexing',
+      status: 'pass',
+      latencyMs: 1,
+      summary: `Built-In: Muse/Remotive/Greenhouse/Ashby • API Keys: ${activeFeedKeys.length > 0 ? activeFeedKeys.join(', ') : 'Optional'}`,
+      detail: `Google Indexing API: ${googleIdxReady ? 'Connected' : 'Optional'} • IndexNow: ${indexNowReady ? 'Connected' : 'Optional'} • Outbound XML: /api/feeds/jobs.xml`,
     });
 
     // 6. AUTOMATION, MATCHING & SMS INTEGRATIONS
